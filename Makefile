@@ -62,7 +62,7 @@ REINFLOW := third_party/ReinFlow
 UV_COMPILE := uv pip compile requirements.in --override requirements-overrides.txt \
               --python-version $(PYTHON_VERSION) --generate-hashes --quiet
 
-.PHONY: help platform check-platform check-tools check-submodules lock env sync install setup data-can pretrain-can select-policy eval-can test smoke format lint typecheck remove-env
+.PHONY: help platform check-platform check-tools check-submodules lock env sync install setup data-can pretrain-can select-policy eval-can smoke-policy test smoke format lint typecheck remove-env
 
 help:  ## List the available targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -193,6 +193,9 @@ select-policy:  ## Record which pretrained Can policy eval-can evaluates (RUN= i
 
 eval-can:  ## Evaluate the selected policy by the M0 protocol (RUN= another run, EPISODES=n trial)
 	"$(ENV_PYTHON)" -m afterslip.evaluation.nominal $(if $(RUN),--run "$(RUN)") $(if $(EPISODES),--episodes $(EPISODES)) $(if $(NORM_SHA),--normalization-sha256 $(NORM_SHA))
+
+smoke-policy:  ## CPU smoke with the selected policy: 3 fixture episodes and a restored state (RUN= another run)
+	"$(ENV_PYTHON)" -m afterslip.evaluation.smoke $(if $(RUN),--run "$(RUN)") $(if $(NORM_SHA),--normalization-sha256 $(NORM_SHA))
 
 # ---------------------------------------------------------------------------
 # Tests

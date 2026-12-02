@@ -309,6 +309,57 @@ def load_selection(path: Path | None = None) -> dict:
     return json.loads(path.read_text())
 
 
+def chosen_policy(
+    run: Path | None, normalization_sha256: str | None
+) -> tuple[Path, str | None, str | None, str]:
+    """(run folder, expected normalization hash, expected checkpoint hash, how it was chosen).
+
+    An explicit run wins; otherwise the recorded selection (make select-policy) is used.
+    """
+    if run is not None:
+        return Path(run), normalization_sha256, None, "given (--run)"
+    chosen = load_selection()
+    return (
+        Path(chosen["run"]),
+        chosen["normalization_sha256"],
+        chosen["checkpoint_sha256"],
+        f"selected policy ({SELECTION}, selected {chosen['selected_at']})",
+    )
+
+
+def check_provenance(
+    policy: Policy,
+    policy_hash: str,
+    run_dir: Path,
+    normalization_sha256: str | None,
+    expected_checkpoint: str | None,
+    require_normalization: bool,
+) -> tuple[str, str | None, str]:
+    """Stop unless the checkpoint and normalization file are the expected ones.
+
+    Returns (actual normalization sha256, expected sha256 or None, where it came from).
+    """
+    checkpoint = Path(run_dir) / "checkpoint" / "last.pt"
+    if expected_checkpoint is not None and policy_hash != expected_checkpoint:
+        raise ProvenanceError(
+            f"{checkpoint} has sha256 {policy_hash}, but the selected policy is "
+            f"{expected_checkpoint}; the checkpoint changed since it was selected"
+        )
+    actual = sha256(policy.cfg.normalization_path)
+    expected, source = expected_normalization(Path(run_dir), normalization_sha256)
+    if expected is None and require_normalization:
+        raise ProvenanceError(
+            "the pretraining run does not record its normalization hash; pass the expected one "
+            "(--normalization-sha256, make eval-can NORM_SHA=...), see docs/run-cards.md"
+        )
+    if expected is not None and actual != expected:
+        raise ProvenanceError(
+            f"normalization file {policy.cfg.normalization_path} has sha256 {actual}, "
+            f"expected {expected} ({source}); it is not the file the policy was trained with"
+        )
+    return actual, expected, source
+
+
 def evaluate(
     run_dir: Path,
     out_dir: Path,
@@ -327,23 +378,9 @@ def evaluate(
     policy_hash = sha256(checkpoint)
 
     # Checked before any run folder is created or any seed is used.
-    if expected_checkpoint is not None and policy_hash != expected_checkpoint:
-        raise ProvenanceError(
-            f"{checkpoint} has sha256 {policy_hash}, but the selected policy is "
-            f"{expected_checkpoint}; the checkpoint changed since it was selected"
-        )
-    actual = sha256(policy.cfg.normalization_path)
-    expected, source = expected_normalization(Path(run_dir), normalization_sha256)
-    if expected is None and is_protocol:
-        raise ProvenanceError(
-            "the pretraining run does not record its normalization hash; pass the expected one "
-            "(--normalization-sha256, make eval-can NORM_SHA=...), see docs/run-cards.md"
-        )
-    if expected is not None and actual != expected:
-        raise ProvenanceError(
-            f"normalization file {policy.cfg.normalization_path} has sha256 {actual}, "
-            f"expected {expected} ({source}); it is not the file the policy was trained with"
-        )
+    actual, expected, source = check_provenance(
+        policy, policy_hash, Path(run_dir), normalization_sha256, expected_checkpoint, is_protocol
+    )
     settings = {
         "protocol": "docs/m0-evaluation-protocol.md",
         "protocol_run": is_protocol,
@@ -446,16 +483,7 @@ def main(argv: list[str] | None = None) -> None:
         )
         return
     out = args.out or DEFAULT_OUT / datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-    if args.run is not None:
-        run, norm, ckpt, chosen_by = args.run, args.normalization_sha256, None, "given (--run)"
-    else:
-        chosen = load_selection()
-        run, norm, ckpt = (
-            Path(chosen["run"]),
-            chosen["normalization_sha256"],
-            chosen["checkpoint_sha256"],
-        )
-        chosen_by = f"selected policy ({SELECTION}, selected {chosen['selected_at']})"
+    run, norm, ckpt, chosen_by = chosen_policy(args.run, args.normalization_sha256)
     print(f"Evaluating pretraining run {run} ({chosen_by})", flush=True)
     evaluate(run, out, args.episodes, args.device, norm, chosen_by, expected_checkpoint=ckpt)
 

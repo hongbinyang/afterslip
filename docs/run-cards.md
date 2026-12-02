@@ -100,3 +100,27 @@ summary.json     successes, rate, 95% Wilson interval, "passed" (at least 180 of
 **Normalization provenance for the 2026-11-20 policy (inferred, not recorded by that run):** the pretraining run predates run records, so it did not capture which normalization file it used; the expected hash above is an inference. Checked 2026-11-22: `outputs/reinflow/data/robomimic/can-state/normalization.npz` was written by `make data-can` at 16:12:13, 50 s before the run started, and not modified since; regenerating it from the pinned dataset gives identical arrays (the conversion is deterministic). Its sha256 is `28ed3a099f45d596926f1af2e379cd388d94396371cd48e3006675a48118d46e`, the `NORM_SHA` of step 1; selection and evaluation enforce it and records the provenance as "given on the command line; not recorded by the pretraining run". Do not run `make data-can` again before this evaluation: the arrays would be identical, but the file and its hash would change.
 
 At the end it prints, e.g., `Successes 187/200 = 93.5%, 95% Wilson interval 89.2%-96.2%: PASS`. Below 180 it prints `BELOW THRESHOLD (review per protocol)`: the protocol's review then starts; nothing is re-run or changed before that review.
+
+## CPU smoke check with the pretrained policy (milestone 0.4, T0.10)
+
+Checked 2026-12-02 on an Apple M2 Pro with a throwaway 1-epoch checkpoint (tests) and with the selected policy in a trial folder; no record of the real check exists until the runs below are made.
+
+**What it does** (`afterslip/evaluation/smoke.py`): loads the selected policy (`make select-policy`, as for the evaluation) and checks its checkpoint and normalization hashes; runs 3 episodes on fixture seeds 0, 1, 2; then takes a fixture state on fixture seed 3 after 40 steps, restores it into another scene and continues with the same policy noise. Restore identity: the state read back right after the restore equals the saved snapshot in every group (physics, task, controller, RNG, histories, metadata). Replay identity, checked separately: every later observation equals the uninterrupted run. If the episode ends before step 40, the check stops with an error instead of stepping past the end. Only fixture seeds are used. The state is an in-memory snapshot (design §4.4): serializing and hashing bank states is M2 and is not tested here. Success counts are recorded, not judged; 3 episodes say nothing about the success rate.
+
+**macOS arm64** (from the repository root, in the `afterslip` environment; about 1 minute):
+
+```bash
+make smoke-policy
+```
+
+**Linux x86-64 CPU** (the gating platform), in a clean Ubuntu 22.04 container, with Docker running and a committed checkout:
+
+```bash
+scripts/linux_smoke/run.sh
+```
+
+The container sees the checkout read-only, builds the environment from the lock files in its own clone, copies in only the data, the selected pretraining run and the selection record, and writes the run record back to a new folder only: if a folder of the same name already exists on the host, it is left untouched and the script exits with 1. On Apple Silicon it is emulated: most of the time goes to the environment build. The checkpoint is a local artifact, so hosted CI runs the same code with the throwaway checkpoint only (`tests/integration/test_policy_smoke.py`).
+
+**Expected output:** one line per episode, then `Restore identity: True; replay identity: True` and `Smoke check: PASS`; the command exits with 1 if an identity fails.
+
+**Run folder:** `outputs/smoke/<YYYY-MM-DD_HH-MM-SS>/` with `manifest.json` (platform, versions, code revision, hashes), `console.log`, `episodes.jsonl` (the restored episode has `bank_state_id` `fixture-seed3-step40-in-memory`) and `summary.json` (`status`, `state_check` with `restore_differences`, `passed`). A run never writes into a non-empty folder.
