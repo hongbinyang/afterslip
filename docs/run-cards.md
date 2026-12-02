@@ -124,3 +124,21 @@ The container sees the checkout read-only, builds the environment from the lock 
 **Expected output:** one line per episode, then `Restore identity: True; replay identity: True` and `Smoke check: PASS`; the command exits with 1 if an identity fails.
 
 **Run folder:** `outputs/smoke/<YYYY-MM-DD_HH-MM-SS>/` with `manifest.json` (platform, versions, code revision, hashes), `console.log`, `episodes.jsonl` (the restored episode has `bank_state_id` `fixture-seed3-step40-in-memory`) and `summary.json` (`status`, `state_check` with `restore_differences`, `passed`). A run never writes into a non-empty folder.
+
+## Fine-tuning compute pilot (milestone 0.7)
+
+Checked 2026-12-02 on an Apple M2 Pro with the tests (throwaway checkpoint) and a shortened trial (`train.n_steps=10`); no pilot record with the full settings exists until the run below is made.
+
+**What it does** (`scripts/compute/finetune_pilot.py`, `afterslip/upstream/finetune.py`): fine-tunes the selected policy with upstream ReinFlow PPO for 4 iterations (2 critic warm-up, 2 with actor updates), once with 1 environment and once with 10, on CPU. Each iteration is 300 chunks x 4 actions = 1200 environment steps per environment. It measures environment steps per second, the PPO update time and the wall time per iteration; iteration 0 is reported separately as warm-up. The environments' initial seeds come from the training range (300000 onwards; later resets continue each environment's random stream); no evaluation seed is used, and no evaluation runs. It says nothing about whether fine-tuning helps, and its checkpoints are not for evaluation. Nothing is sent over the network (`wandb: null`).
+
+**Run** (from the repository root, in the `afterslip` environment; expected about 5–10 minutes):
+
+```bash
+make finetune-pilot
+```
+
+Each configuration has a limit of 15 minutes inside the run (it records its progress and stops its environment processes) and an outer deadline 3 minutes later that covers startup and cleanup and terminates the whole process tree. A configuration that fails or hits a limit keeps its record (`summary.json`, or `outer-deadline.json` if the run could not write one), the next one still runs, and the command exits with 1.
+
+**Expected output:** one line per iteration (`iteration 2: 12000 env steps in … s (rollout …, of which environment …; update …)`), then a table per configuration and a projection, e.g. `Projection (cpu-10env): … h per seed at upstream's Can budget; … h for 5 seeds, … h for 8`.
+
+**Run folder:** `outputs/finetune-pilot/<YYYY-MM-DD_HH-MM-SS>/` with one run record per configuration (`cpu-1env/`, `cpu-10env/`: `manifest.json`, `console.log`, `summary.json`, and upstream's own log folder `upstream/`) and `pilot-summary.json` with the table and the labelled projection. The projection uses upstream's Can budget (151 x 50 x 300 x 4 ≈ 9.1M environment steps per seed) only as a reference; the M1 budget is decision 1.10. CUDA, Linux and MPS training speed are not measured (MPS: upstream limitation, setup.md §2.2).

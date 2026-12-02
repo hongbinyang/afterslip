@@ -49,6 +49,8 @@ The upstream code is pinned as a git submodule and installed by `make install` w
 
 Pretraining runs through `afterslip.upstream.pretrain` (`make pretrain-can`), not upstream's `script/run.py`, which imports d4rl. It loads the config, applies `key=value` overrides and runs the agent named by `_target_`. One deviation: upstream's pretraining loop moves batches with a helper whose device defaults to `cuda:0`, which fails on CPU and MPS; the launcher binds it to the configured `device` without modifying the upstream code.
 
+Fine-tuning runs through `afterslip.upstream.finetune` (`make finetune-pilot`), with two deviations, both in the launcher and none in the upstream code: on macOS, environment subprocesses start by "spawn" and upstream's vector env lets its shared-memory lock be garbage-collected before the children start (`FileNotFoundError` in `SemLock._rebuild`), so the launcher keeps a reference to it; and after an interruption (time limit, Ctrl-C) the environment processes are terminated rather than waited for. **Known upstream limitation:** fine-tuning on MPS fails at the first update, because upstream's PPO buffer creates float64 tensors on the training device; on Apple Silicon, fine-tuning runs on CPU.
+
 The upstream code reads `REINFLOW_DIR`, `REINFLOW_DATA_DIR` and `REINFLOW_LOG_DIR` at import time; `afterslip.upstream.configure_reinflow()` sets them (data and logs under the git-ignored `outputs/reinflow/`) and must run before any upstream import. The upstream packages have generic top-level names (`agent`, `model`, `env`, `util`); project code imports them only after that call.
 
 

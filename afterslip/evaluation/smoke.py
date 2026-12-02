@@ -198,7 +198,12 @@ def smoke(
     # Checked before any run folder is created. A smoke run does not require a known
     # normalization hash (a fresh trial run may have none), but a known one must match.
     actual, expected, source = check_provenance(
-        policy, policy_hash, Path(run_dir), normalization_sha256, expected_checkpoint, False
+        Path(policy.cfg.normalization_path),
+        policy_hash,
+        Path(run_dir),
+        normalization_sha256,
+        expected_checkpoint,
+        False,
     )
     settings = {
         "check": "M0 0.4 CPU smoke (docs/test-plan.md T0.10)",

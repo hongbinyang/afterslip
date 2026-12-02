@@ -222,6 +222,25 @@ Each run directory `outputs/<YYYYMMDD-HHMMSS>-<name>/` contains the resolved con
    Measured on CPU (macOS arm64): about 0.5 s per batch of 64, so a full 2000-epoch run is a GPU job (estimate at 0.7).
 
    **Use of the held-out loss before policy evaluation:** it is a diagnostic reported with each pretrained checkpoint, next to the training loss; a held-out loss far above the training loss indicates overfitting to the 180 training demos and is raised before the policy is evaluated. It does not select the policy: the checkpoint to evaluate (the final one, unless the FR-POL-03 protocol fixed in 0.3a says otherwise) and the success threshold are fixed before any evaluation run, so evaluation results never feed back into the choice.
+   **State-based fine-tuning config (0.7 pilot, M1):** `configs/finetune/can_ppo_reflow_mlp_state.yaml`, run by `afterslip.upstream.finetune`. Upstream has no state-based Can fine-tuning config, so this one is **derived, not published**: the structure comes from upstream's only state-based Robomimic ReFlow PPO config (`cfg/robomimic/finetune/transport/ft_ppo_reflow_mlp.yaml`), the hyperparameters from upstream's Can ReFlow PPO config (`cfg/robomimic/finetune/can/ft_ppo_reflow_mlp_img.yaml`). Where the two differ, the Can values are a project choice.
+
+   | Parameter | Value | Source |
+   |---|---|---|
+   | Agent, actor, critic | `TrainPPOFlowAgent`, `PPOFlow` with `FlowMLP` actor, `CriticObs` critic [256, 256, 256] Mish | Transport (state) |
+   | Actor width | [512, 512, 512], the pretrained network | our pretraining config |
+   | Base policy | the selected policy (`make select-policy`), EMA weights, both hashes checked | M0 protocol; upstream loads EMA |
+   | Environment | `can.json` with the `robomimic_lowdim` wrapper (23-D, our normalization file) and `multi_step` (4 actions per chunk, horizon 300) | Transport (wrappers); equivalence to the evaluation task: `tests/integration/test_env_equivalence.py` |
+   | Denoising steps | 1 (`denoising_steps`, `ft_denoising_steps`) | Can |
+   | Exploration noise | std 0.08–0.14, scheduler `learn`, time-independent, noise net [256, 256, 256] | Can (Transport: `learn_decay`, time-dependent, [128, 128]) |
+   | Rollout | `n_steps` 300 chunks per environment per iteration (1200 env steps), 151 iterations, 2 critic warm-up | Can |
+   | Environments | 10 in parallel (upstream 50); `logprob_batch_size` 500 must be divisible by it | project choice for a 12-core laptop |
+   | PPO | γ 0.999, GAE λ 0.95, batch 500, 10 epochs, target KL 1e-2, `clip_ploss_coef` 0.01, base 0.001, rate 3 | Can |
+   | Learning rates | actor 2e-5 (cosine to 1e-5), critic 6.5e-4 (cosine to 3e-4), no weight decay | Can (Transport: actor 4.5e-5, critic decay 1e-5) |
+   | Initial environment seeds | `seed` 300000: environment i is seeded once with 300000 + i (training range, docs/seeds.md); later resets continue its stream | project |
+   | Logging | local only (`wandb: null`), no in-training evaluation (`skip_initial_eval`, `val_freq` never) | FR-TRK-02; evaluation follows the protocol |
+
+   **Training and evaluation environments (checked 2026-12-02, fixture seeds):** controllers, observation order and normalization, action mapping, success signal and horizon are the same. Two known differences, asserted by the test: upstream's `can.json` names the damping keys for an older robosuite, so its damping-ratio *limit* is 100 instead of 10 (unused with fixed impedance); and the policy input is float32 in both. With identical float32 actions, four of five seeds give bit-identical 300-step episodes; one diverges after step 90 by at most 1.5e-3 (normalized), because the two environments are built by different code and MuJoCo's solver warm start differs by about 1e-11 after reset, which contacts amplify. Each environment is deterministic by itself.
+
 4. **Licenses (0.1):** robosuite, robomimic and their datasets, ReinFlow code and checkpoints, Menagerie FR3 (Apache-2.0 file observed), each verified individually.
 
 ## 11. First demonstrable increments (M0)

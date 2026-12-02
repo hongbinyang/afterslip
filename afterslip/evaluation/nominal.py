@@ -328,7 +328,7 @@ def chosen_policy(
 
 
 def check_provenance(
-    policy: Policy,
+    normalization_path: Path,
     policy_hash: str,
     run_dir: Path,
     normalization_sha256: str | None,
@@ -345,7 +345,7 @@ def check_provenance(
             f"{checkpoint} has sha256 {policy_hash}, but the selected policy is "
             f"{expected_checkpoint}; the checkpoint changed since it was selected"
         )
-    actual = sha256(policy.cfg.normalization_path)
+    actual = sha256(normalization_path)
     expected, source = expected_normalization(Path(run_dir), normalization_sha256)
     if expected is None and require_normalization:
         raise ProvenanceError(
@@ -354,7 +354,7 @@ def check_provenance(
         )
     if expected is not None and actual != expected:
         raise ProvenanceError(
-            f"normalization file {policy.cfg.normalization_path} has sha256 {actual}, "
+            f"normalization file {normalization_path} has sha256 {actual}, "
             f"expected {expected} ({source}); it is not the file the policy was trained with"
         )
     return actual, expected, source
@@ -379,7 +379,12 @@ def evaluate(
 
     # Checked before any run folder is created or any seed is used.
     actual, expected, source = check_provenance(
-        policy, policy_hash, Path(run_dir), normalization_sha256, expected_checkpoint, is_protocol
+        Path(policy.cfg.normalization_path),
+        policy_hash,
+        Path(run_dir),
+        normalization_sha256,
+        expected_checkpoint,
+        is_protocol,
     )
     settings = {
         "protocol": "docs/m0-evaluation-protocol.md",
