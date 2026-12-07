@@ -184,7 +184,7 @@ class ScriptedCanController:
         xyz = delta_toward(eef, goal, self.config.gain)
         next_phase = (
             Phase.GRASP
-            if self._arrived(np.linalg.norm(goal - eef), self.config.position_tolerance)
+            if self._arrived(float(np.linalg.norm(goal - eef)), self.config.position_tolerance)
             else None
         )
         return xyz, GRIPPER_OPEN, next_phase
@@ -225,7 +225,7 @@ class ScriptedCanController:
         xyz = delta_toward(eef, goal, self.config.gain)
         next_phase = (
             Phase.RELEASE
-            if self._arrived(np.linalg.norm((goal - eef)[:2]), self.config.place_tolerance)
+            if self._arrived(float(np.linalg.norm((goal - eef)[:2])), self.config.place_tolerance)
             else None
         )
         return xyz, GRIPPER_CLOSE, next_phase
