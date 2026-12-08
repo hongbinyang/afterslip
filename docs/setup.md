@@ -8,11 +8,11 @@ The roadmap has two tracks (pending confirmation in the requirements): the **Cor
 
 | Platform | Role | Status |
 |---|---|---|
-| Linux x86-64 (Ubuntu 22.04 or later) | Primary: training, evaluation, CPU smoke test (NFR-PORT-03 SHALL) | Untested |
+| Linux x86-64 (Ubuntu 22.04 or later) | Primary: training, evaluation, CPU smoke test (NFR-PORT-03 SHALL) | **Tested, CPU.** Native in CI (`ubuntu-22.04`, every push): install from the locks, lint, type check, full test suite with OSMesa, with a throwaway checkpoint. In an Ubuntu 22.04 container (emulated on Apple Silicon): setup, upstream code, recorder, smoke with the selected policy, snapshot round-trip (reports/M0.md, 0.0b–0.4b). Not shown: a native run with the selected policy (it is trained locally and has no published source) |
 | Linux x86-64 + NVIDIA GPU (CUDA) | Training at scale (local or rented cloud GPU, NFR-CMP-01) | Untested |
-| macOS Apple Silicon (arm64) | Development, unit tests, inference smoke (NFR-PORT-03 SHOULD) | **Partially tested** (§7): environment creation, stepping and offscreen video pass. Checkpoint loading, policy inference, training and the upstream ReinFlow code are untested |
+| macOS Apple Silicon (arm64) | Development, unit tests, inference smoke (NFR-PORT-03 SHOULD) | **Tested, native:** setup, full suite, upstream code, recorder, smoke with the selected policy, the 200-episode evaluation, the scripted controller and the fine-tuning pilot (reports/M0.md) |
 
-The upstream install instructions use Linux-only steps (`apt-get`, EGL via `/dev/dri`). Beyond the limited check in §7, macOS support is unverified and is recorded as a known limitation until shown otherwise (NFR-PORT-04).
+Results are identical within a platform but not bit-identical across platforms (floating-point differences in the physics; design §4.4), so paired comparisons run on one platform. Other platforms (Intel Mac, Linux on ARM, Windows; WSL counts as Linux x86-64) are not supported: `make` stops with a message.
 
 ## 2. Technology stack
 
@@ -27,10 +27,10 @@ The upstream install instructions use Linux-only steps (`apt-get`, EGL via `/dev
 | RL fine-tuning algorithm | ReinFlow reference implementation | `release` branch, commit `e722e151bed767f3ffef47527cf697f2358af55d` (2026-04-24) | Git submodule `third_party/ReinFlow`, installed editable without its dependencies (§2.2). MIT license (repository `LICENSE`) |
 | Configuration | Hydra + OmegaConf | hydra-core 1.3.2, omegaconf 2.3.0 **[candidate]** | Used by upstream; our configs follow the same system |
 | Experiment tracking | Local file logger (always on) | — | FR-TRK-02. W&B (`wandb==0.17.7`, as pinned upstream) is installed because the upstream training code imports it, and is switched off by default (`afterslip.upstream`) |
-| Rendering (headless) | EGL (GPU) or OSMesa (CPU fallback) | System libraries; OSMesa from Ubuntu `libosmesa6-dev` (tested, §6.5) | Needed for videos (FR-EVAL-06) and image observations |
+| Rendering (headless) | EGL (GPU) or OSMesa (CPU fallback) | Linux: Mesa 25.0.5 with OSMesa, libglvnd and GLib from conda-forge, pinned in `conda-lock.yml` (Mesa held: 25.1 removed OSMesa; ARTIFACTS.md G4). EGL with a GPU is untested | Needed for videos (FR-EVAL-06) and image observations |
 | Testing | pytest (markers `unit`, `integration`, `smoke`), pytest-timeout, hypothesis (property-based tests) | pytest 8.3.5 installed locally; others pinned at 0.0b | NFR-COD-01; levels and gates in [test-plan.md](test-plan.md) |
 | Code quality | ruff (lint + format), mypy (type checks) | Pinned in the pip locks; `make lint`, `make typecheck` | NFR-COD-01 (type hints) |
-| Video recording | MuJoCo offscreen renderer → frames → imageio + imageio-ffmpeg → MP4 (H.264) | imageio 2.35.1, imageio-ffmpeg 0.5.1 (local) | FR-EVAL-06; see §2.1 |
+| Video recording | MuJoCo offscreen renderer → frames → imageio + imageio-ffmpeg → MP4 (H.264) | imageio 2.35.1, imageio-ffmpeg 0.5.1; FFmpeg pinned per platform by `make ffmpeg` (7.1 macOS arm64, 7.0.2 Linux x86-64; ARTIFACTS.md §4) | FR-EVAL-06; see §2.1 |
 | CI | GitHub Actions, `ubuntu-22.04`, CPU | `.github/workflows/ci.yml` | On every push and pull request: install from the locks, `make lint`, `make typecheck`, `make test` with OSMesa rendering (0.0c, T0.2) |
 
 ### 2.2 Upstream code and its dependencies (milestone 0.2a)
@@ -151,7 +151,7 @@ All steps are `make` targets, defined and commented in the [`Makefile`](../Makef
    - uv: e.g. `brew install uv` (macOS) or the official installer
    - conda-lock: `uv tool install conda-lock`
    - GNU make (preinstalled on macOS and most Linux distributions)
-   - Linux only, system libraries (Ubuntu/Debian names): `sudo apt-get install build-essential cmake libosmesa6-dev libgl1 libglib2.0-0`. A C toolchain and CMake build `egl-probe` (a robomimic dependency without wheels); OSMesa renders headless on CPU; GLib is needed by OpenCV, which robosuite imports. These packages, and FFmpeg on macOS (Homebrew), are not pinned by the locks: a known reproducibility gap (NFR-REP-01; ARTIFACTS.md §5, G1 and G4)
+   - Linux only, build tools (Ubuntu/Debian names): `sudo apt-get install build-essential cmake`. Rendering libraries and FFmpeg come pinned with `make setup`; no system OpenGL, OSMesa, GLib or FFmpeg package is needed on either platform. The C toolchain and CMake build `egl-probe` (a robomimic dependency without wheels). They are the only packages not pinned by the locks; their versions are recorded in each run manifest (NFR-REP-01; ARTIFACTS.md §5, G4)
 2. **Get the code and build the environment:**
 
 ```bash
@@ -166,6 +166,8 @@ make test           # full suite
 ```
 
 On headless Linux, set the renderer before running tests: `export MUJOCO_GL=osmesa PYOPENGL_PLATFORM=osmesa` (CPU), or `egl` for both with a GPU. `make lint` and `make typecheck` run the same checks as CI.
+
+`make setup` also installs the pinned FFmpeg (`make ffmpeg`: downloads the imageio-ffmpeg 0.6.0 wheel for the platform, checks the wheel's and the executable's sha256, installs `<env>/bin/ffmpeg`). An env created before this step needs `make ffmpeg` once.
 
 `make setup ENV=<name>` uses a different env name, e.g. for a clean trial next to an existing env. `make setup` stops if the env already exists.
 

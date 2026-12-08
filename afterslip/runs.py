@@ -1,6 +1,7 @@
 """Self-recording runs: every long run writes its own record into its run folder (FR-TRK-01).
 
-    manifest.json  at the start: code revision, command, config, device, versions, machine
+    manifest.json  at the start: code revision, command, config, device, versions, machine,
+                   and the system components outside the locks (ARTIFACTS.md §4, gap G4)
     console.log    everything the run prints (stdout and stderr), as it happens
     summary.json   at the end: status ("complete", "interrupted" or "failed"), result, duration
 
@@ -29,6 +30,9 @@ from typing import Any, TextIO
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PACKAGES = ("torch", "numpy", "mujoco", "robosuite", "robomimic")
+# System packages outside the locks (ARTIFACTS.md §4; docs/setup.md §6.2): on Linux only the
+# build tools for egl-probe; rendering libraries and FFmpeg are pinned (conda lock, `make ffmpeg`).
+APT_PACKAGES = ("build-essential", "cmake")
 
 
 def _git(*args: str, cwd: Path = REPO_ROOT) -> str | None:
@@ -61,6 +65,50 @@ def versions() -> dict[str, str | None]:
             found[name] = metadata.version(name)
         except metadata.PackageNotFoundError:
             found[name] = None
+    return found
+
+
+def _run(*command: str) -> str | None:
+    try:
+        out = subprocess.run(command, capture_output=True, text=True, timeout=10, check=True)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out.stdout.strip()
+
+
+def system_components() -> dict[str, Any]:
+    """FFmpeg and rendering settings in use, and versions of what the locks do not pin (gap G4).
+
+    Never fails: anything that cannot be determined is recorded as None.
+    """
+    import os
+
+    from afterslip.ffmpeg import is_verified, use_pinned_ffmpeg
+
+    # `verified`: the executable's sha256 matches the pinned build for this platform; the path
+    # alone proves nothing (ARTIFACTS.md §4, G1).
+    ffmpeg: dict[str, Any] = {"path": None, "version": None, "verified": None}
+    try:
+        import imageio_ffmpeg
+
+        use_pinned_ffmpeg()
+        ffmpeg["path"] = imageio_ffmpeg.get_ffmpeg_exe()
+        ffmpeg["version"] = imageio_ffmpeg.get_ffmpeg_version()
+        ffmpeg["verified"] = is_verified(ffmpeg["path"])
+    except Exception:  # recording must never stop a run
+        pass
+    found: dict[str, Any] = {
+        "ffmpeg": ffmpeg,
+        "mujoco_gl": os.environ.get("MUJOCO_GL"),
+        "pyopengl_platform": os.environ.get("PYOPENGL_PLATFORM"),
+    }
+    if sys.platform.startswith("linux"):
+        packages = {}
+        for name in APT_PACKAGES:
+            packages[name] = _run("dpkg-query", "-W", "-f=${Version}", name)
+        found["apt"] = packages
+    elif sys.platform == "darwin":
+        found["macos"] = platform.mac_ver()[0] or None
     return found
 
 
@@ -113,6 +161,7 @@ class RunRecord:
             "config": self.config,
             "device": self.device,
             "versions": versions(),
+            "system": system_components(),
             "machine": {"platform": platform.platform(), "processor": platform.processor()},
         }
         self._write("manifest.json", manifest)

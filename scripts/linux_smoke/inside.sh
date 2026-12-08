@@ -3,10 +3,9 @@
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 
-echo "== System libraries (docs/setup.md §6.2)"
+echo "== System packages: build tools only (docs/setup.md §6.2)"
 apt-get update -qq
-apt-get install -y -qq git curl ca-certificates build-essential cmake \
-  libosmesa6-dev libgl1 libglib2.0-0 >/dev/null
+apt-get install -y -qq git curl ca-certificates build-essential cmake >/dev/null
 
 echo "== Tools: Miniforge, uv, conda-lock"
 curl -fsSL -o /tmp/miniforge.sh \

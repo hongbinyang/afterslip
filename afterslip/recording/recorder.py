@@ -27,7 +27,10 @@ import imageio
 import imageio_ffmpeg
 import numpy.typing as npt
 
+from afterslip.ffmpeg import use_pinned_ffmpeg
 from afterslip.tasks.interface import TaskInterface
+
+use_pinned_ffmpeg()  # encode with the pinned FFmpeg that `make setup` installs (gap G1)
 
 # Metadata keys every sidecar must contain (design §5.2; test-plan T0.15).
 REQUIRED_METADATA_KEYS = (
@@ -117,7 +120,7 @@ class ObserverRecorder:
             "frame_count": len(self._frames),
             "episode_steps": len(self._frames),  # one frame per control step
             "git_commit": self._git_commit(),
-            # The FFmpeg build differs by platform (ARTIFACTS.md §4), so record which one ran.
+            # The pinned FFmpeg version differs by platform (ARTIFACTS.md §4): record which ran.
             "encoder": _ffmpeg_version(imageio_ffmpeg.get_ffmpeg_exe()),
         }
         metadata_path.write_text(json.dumps(metadata, indent=2) + "\n")
@@ -138,6 +141,6 @@ class ObserverRecorder:
 
 
 def _ffmpeg_version(exe: str) -> str:
-    """Version from `ffmpeg -version`: its first three words, e.g. "ffmpeg version 4.2.2-static"."""
+    """Version from `ffmpeg -version`: its first three words, e.g. "ffmpeg version 7.0.2-static"."""
     result = subprocess.run([exe, "-version"], capture_output=True, text=True, check=True)
     return " ".join(result.stdout.splitlines()[0].split()[:3])

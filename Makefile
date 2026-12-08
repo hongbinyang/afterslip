@@ -62,7 +62,7 @@ REINFLOW := third_party/ReinFlow
 UV_COMPILE := uv pip compile requirements.in --override requirements-overrides.txt \
               --python-version $(PYTHON_VERSION) --generate-hashes --quiet
 
-.PHONY: help platform check-platform check-tools check-submodules lock env sync install setup data-can pretrain-can select-policy eval-can smoke-policy finetune-pilot test smoke format lint typecheck remove-env
+.PHONY: help platform check-platform check-tools check-submodules lock env sync install setup ffmpeg data-can pretrain-can select-policy eval-can smoke-policy finetune-pilot test smoke format lint typecheck remove-env
 
 help:  ## List the available targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -154,7 +154,12 @@ setup:  ## Fresh setup: create env, install locked packages and the project
 	@# otherwise be free to start sync before the env exists).
 	$(MAKE) --no-print-directory env
 	$(MAKE) --no-print-directory sync
+	$(MAKE) --no-print-directory ffmpeg
 	@echo "Done. Activate with: conda activate $(ENV)"
+
+ffmpeg:  ## Install the pinned FFmpeg into the env (hash-checked; ARTIFACTS.md gap G1)
+	@test -x "$(ENV_PYTHON)" || { echo "Environment '$(ENV)' not found; run 'make env' first."; exit 1; }
+	"$(ENV_PYTHON)" scripts/install_ffmpeg.py "$(CONDA_BASE)/envs/$(ENV)"
 
 remove-env:  ## Delete the conda env (name: ENV); refuses base and the active env
 	@# Safety: deletes only the single named env, never the base env, never the

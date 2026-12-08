@@ -2,7 +2,7 @@
 
 Every external artifact the project uses (code, checkpoint, dataset, robot model, scene asset) is recorded here with its source, exact version or content hash, license as stated by its own source, use and redistribution, and the date checked (requirements FR-ART-02, NFR-LIC-01, FR-FR3-01). An artifact whose license or access cannot be verified is not used. Checked by test-plan T0.3.
 
-**Status (2026-11-19): incomplete; T0.3 not passed.** Some artifacts already in use are not yet fully verified or pinned; they are listed in §5. This is an open non-conformance with the rule above, not an accepted deviation: each gap is closed by verification, by replacing the artifact, or by a deviation that the project lead approves and that is then recorded here.
+**Status (2026-12-07): incomplete; T0.3 not passed.** Some artifacts already in use are not yet fully verified or pinned; they are listed in §5. G1 and G4 are closed by deviations the project lead approved on 2026-12-07 (§5); G3 (origin of 5 Panda mesh files) stays open. This is an open non-conformance with the rule above, not an accepted deviation: each gap is closed by verification, by replacing the artifact, or by a deviation that the project lead approves and that is then recorded here.
 
 **Redistribution by this project:** the repository (MIT, [LICENSE](LICENSE)) contains only the project's own code and documents and currently redistributes none of the artifacts below; packages are installed by each user from PyPI, models and data are downloaded from their sources. This describes how the artifacts are used; it does not replace verifying each one. Any future redistribution (e.g. intervention-state banks, fine-tuned checkpoints) is checked against these terms first.
 
@@ -21,7 +21,7 @@ The direct dependencies, with license evidence beyond the package metadata where
 | MuJoCo Python bindings | [google-deepmind/mujoco](https://github.com/google-deepmind/mujoco), PyPI | 3.2.3; hashes in the pip locks | Apache-2.0 | Physics engine (FR-ENV-01); installed, not redistributed | 2026-11-19 |
 | egl-probe | [StanfordVL/egl_probe](https://github.com/StanfordVL/egl_probe), PyPI (source only) | 1.0.2; hash in the Linux pip lock | MIT (repository `LICENSE`; no PyPI license metadata) | robomimic dependency, Linux only; built from source at install; not redistributed | 2026-11-19 |
 | PyTorch, torchvision | [pytorch.org](https://pytorch.org/), PyPI | torch 2.4.1, torchvision 0.19.1; hashes in the pip locks | BSD-3 (torch), BSD (torchvision), package metadata. On Linux, torch pulls in 12 NVIDIA CUDA library packages under NVIDIA's proprietary license (§4, gap G2) | Learning; installed, not redistributed | 2026-11-19 |
-| imageio, imageio-ffmpeg | [imageio](https://github.com/imageio), PyPI | 2.35.1, 0.5.1; hashes in the pip locks | BSD-2-Clause (both, package metadata). The FFmpeg program that does the encoding has its own license, GPL-3.0-or-later on both platforms (§4) | MP4 writing for observer videos; FFmpeg runs as a separate program; not redistributed | 2026-11-19 |
+| imageio, imageio-ffmpeg | [imageio](https://github.com/imageio), PyPI | 2.35.1, 0.5.1; hashes in the pip locks | BSD-2-Clause (both, package metadata). The FFmpeg program that does the encoding is a separate artifact with its own license (§4) | MP4 writing for observer videos; FFmpeg runs as a separate program; not redistributed | 2026-12-07 |
 
 ## 2. Robot models and scene assets
 
@@ -46,21 +46,21 @@ Not installed by the project's pip locks; recorded with the evidence for their t
 
 | Component | Source | Version | License (as stated by source) | Use | Checked |
 |---|---|---|---|---|---|
-| FFmpeg, Linux | Bundled in the locked imageio-ffmpeg 0.5.1 Linux wheel (`manylinux2010_x86_64`, sha256 `5289f75c…a316`, matching the Linux pip lock): executable `ffmpeg-linux64-v4.2.2` | 4.2.2 static build from johnvansickle.com; pinned through the wheel hash | GPL-3.0-or-later: the executable's own `-L` output; built with `--enable-gpl --enable-version3`, no `--enable-nonfree`; includes libx264, libx265, libxvid | Video encoding as a separate program; not redistributed | 2026-11-19 |
-| FFmpeg, macOS | Homebrew formula `ffmpeg` (`/opt/homebrew/bin/ffmpeg`); imageio-ffmpeg has no macOS arm64 wheel, installs from source without a bundled executable, and finds FFmpeg on `PATH` | 7.1.1 on the tested machine; **not pinned** (gap G1) | GPL-3.0-or-later: Homebrew formula metadata and the executable's own `-L` output; built with `--enable-gpl --enable-version3`, includes libx264, libx265 | Video encoding as a separate program; not redistributed | 2026-11-19 |
+| FFmpeg, Linux x86-64 | Executable `imageio_ffmpeg/binaries/ffmpeg-linux-x86_64-v7.0.2` taken from the official imageio-ffmpeg 0.6.0 wheel `manylinux2014_x86_64` on PyPI (wheel sha256 `c7e46fce…5282`); the package itself is not installed (it requires Python ≥ 3.9). `make ffmpeg` (part of `make setup`, `scripts/install_ffmpeg.py`) downloads the wheel, checks its hash, extracts the executable, checks its hash and installs it as `<env>/bin/ffmpeg`; `afterslip.ffmpeg` points imageio at it | 7.0.2 static build (johnvansickle.com); executable sha256 `e7e7fb30477f717e6f55f9180a70386c62677ef8a4d4d1a5d948f4098aa3eb99` | GPL-3.0-or-later: the executable's own `-L` output; includes libx264. imageio-ffmpeg package: BSD-2-Clause (`LICENSE` in the wheel) | Video encoding as a separate program; not redistributed | 2026-12-07 |
+| FFmpeg, macOS arm64 | Executable `imageio_ffmpeg/binaries/ffmpeg-macos-aarch64-v7.1` from the official imageio-ffmpeg 0.6.0 wheel `macosx_11_0_arm64` on PyPI (wheel sha256 `b1ae3173…a742`); installed the same way as on Linux. Homebrew FFmpeg is no longer needed | 7.1; executable sha256 `6d175a4743ca50256e89a8cdd731100f9cee33bd79aeea46894d209410dc6617` | GPL-2.0-or-later: the executable's own `-L` output; built with `--enable-gpl`, includes libx264. imageio-ffmpeg package: BSD-2-Clause | Video encoding as a separate program; not redistributed | 2026-12-07 |
 | NVIDIA CUDA libraries (`nvidia-*-cu12`, 12 packages, Linux) | PyPI, installed as torch 2.4.1 dependencies; pinned and hash-verified in the Linux pip lock | versions in Appendix A | "NVIDIA Proprietary Software" (PyPI metadata). The NVIDIA End User License Agreement in the wheel (read in `nvidia-nvtx-cu12` 12.1.105, `License.txt`, wheel sha256 `dc21cf30…09e5`, matching the lock) grants a non-exclusive license to install and use the SDK; it forbids redistribution except for portions identified as distributable and incorporated into an application, forbids distribution as a stand-alone product, and excludes safety-critical use without an agreement with NVIDIA. The other 11 packages state the same license on PyPI; their bundled texts were not read one by one (gap G2) | GPU computation for torch; installed on every Linux setup, also CPU-only machines; not redistributed | 2026-11-19 |
-| Mesa OSMesa (`libosmesa6-dev`) | Ubuntu 22.04 archive | archive version at install time; **not pinned** (gap G4) | MIT (Mesa project license) | Headless CPU rendering on Linux | 2026-11-19 |
-| GLib (`libglib2.0-0`) | Ubuntu 22.04 archive | as above | LGPL-2.1-or-later | Runtime library of OpenCV, which robosuite imports | 2026-11-19 |
-| C toolchain and CMake (`build-essential`, `cmake`) | Ubuntu 22.04 archive | as above | GPL (GCC) and BSD-3-Clause (CMake); build tools only, nothing of them is linked into project code | Building egl-probe at install | 2026-11-19 |
+| Mesa with OSMesa (`mesalib`), Linux | conda-forge, [Mesa](https://gitlab.freedesktop.org/mesa/mesa); pinned in `conda-lock.yml` (Linux only) | 25.0.5, held: Mesa 25.1 removed OSMesa (§5, G4); build hash in the lock | MIT (conda-forge metadata; Mesa project license) | Headless CPU rendering on Linux (`MUJOCO_GL=osmesa`) | 2026-12-07 |
+| GLib (`libglib`) and libglvnd (`libgl`, `libglvnd`, `libglx`), Linux | conda-forge; [GLib](https://gitlab.gnome.org/GNOME/glib/), [libglvnd](https://gitlab.freedesktop.org/glvnd/libglvnd); pinned in `conda-lock.yml` (Linux only) | GLib 2.90.2, libglvnd 1.7.0; build hashes in the lock | GLib: LGPL-2.1-or-later (conda-forge metadata). libglvnd: `LicenseRef-libglvnd` (conda-forge metadata); the license text in the libglvnd README is a permissive MIT-style notice (use, copy, modify, distribute with the notice kept) | Runtime libraries of OpenCV, which robosuite imports (`libGL.so.1`, GLib) | 2026-12-07 |
+| C toolchain and CMake (`build-essential`, `cmake`) | Ubuntu 22.04 archive | archive version at install time; **not pinned**, recorded in each run manifest (gap G4) | GPL (GCC) and BSD-3-Clause (CMake); build tools only, nothing of them is linked into project code | Building egl-probe at install | 2026-11-19 |
 
 ## 5. Open gaps
 
 | # | Gap | Evidence so far | Recommendation | Needs |
 |---|---|---|---|---|
-| G1 | FFmpeg on macOS is an unpinned system program, and the two platforms use different FFmpeg versions (Linux 4.2.2, macOS 7.1.1) | Licenses verified (§4): GPL-3.0-or-later on both; use as a separate, unmodified program without redistribution is permitted by the GPL. **Tried 2026-11-19 (approved by the lead):** conda-forge `ffmpeg` 9.0.2 (GPL build) in the conda layer. It locks for both platforms (with a macOS 12 minimum), but on macOS it adds conda-forge `libcxx` 23 to the environment, after which the pip-installed `llvmlite` (numba) fails to load (missing C++ symbol); no older `libcxx` is compatible with that FFmpeg. Not adopted | Interim (in place): each video's metadata records the FFmpeg version that encoded it (`encoder`). **PyAV assessed 2026-11-19 (macOS):** `av==12.3.0` (upstream's pin; BSD package with a bundled FFmpeg 6.1 stated as GPL version 3 or later) encodes H.264 with `libx264` in the project environment, and imageio decodes the result; but OpenCV (imported by robosuite) bundles its own FFmpeg, and loading both makes the Objective-C runtime report duplicate `libavdevice` classes with a warning of possible crashes, in either import order. Linux not yet assessed. Not recommended until that conflict is shown harmless or avoided | Spike and then lead decision |
+| G1 | FFmpeg was unpinned on macOS (Homebrew) and differed between platforms (Linux 4.2.2, macOS 7.1.1) | Earlier attempts (2026-11-19): conda-forge `ffmpeg` broke `llvmlite` on macOS through `libcxx`; PyAV conflicts with OpenCV's bundled FFmpeg on macOS; imageio-ffmpeg 0.6.0 cannot be installed on Python 3.8. **Spike 2026-12-07:** the executables inside the 0.6.0 wheels do not depend on the Python version. Both wheel hashes match PyPI; the executables are hashed (§4); the recorder and run tests pass on macOS with only the pinned executable available (Homebrew removed from `PATH`); on Linux (Ubuntu 22.04 container) the executable encodes and decodes H.264. Both include libx264. **Final check 2026-12-07 on the commit that adds the pinning:** clean macOS env with no FFmpeg on `PATH`, and clean Ubuntu 22.04 container (emulated x86-64) with no system FFmpeg: `make setup` installs the executable and checks both hashes; full test suite 135 passed, 1 expected failure, 0 skipped on each, recorder tests included; the run manifest reports the executable as verified (content hash, §4). Not verified: native Linux (CI runs on the first push), GPU/EGL rendering. **Not met:** the two platforms bundle different versions (macOS 7.1, Linux 7.0.2), so videos are not expected to be identical across platforms | Pin per platform by hash (in place on this branch): no system FFmpeg on either platform; the version is recorded in each video's metadata (`encoder`) and each run manifest | **Closed 2026-12-07 by approved deviation:** the project lead accepted "pinned on both platforms, same major version" in place of "same version" |
 | G2 | NVIDIA CUDA libraries are proprietary | EULA read for one package (§4): install and use are granted; redistribution is restricted | **Decided 2026-11-19 by the project lead:** use accepted under the EULA (no redistribution, no safety-critical use); the CUDA build stays, since GPU training is planned. Linux usage notes in setup.md §6.2. Before any release that bundles the environment (e.g. a Docker image at M5), the distribution terms are checked | Closed for use; re-check before redistribution |
-| G3 | Panda meshes that are not byte-identical to franka_ros (link1, fingers, visual meshes) have no stated origin or terms of their own | 8 of 13 loaded STL files traced to franka_ros (Apache-2.0); the rest are covered only by robosuite's repository-level MIT license | Accept robosuite's MIT license as the stated terms for use; trace the remaining files before any redistribution of scene files | Product review |
-| G4 | System packages (Ubuntu archive, Homebrew) are not pinned | Listed in §4 and setup.md §6.2 | Record their installed versions in each run manifest (FR-TRK-01, M1); pin FFmpeg per G1 | Implementation at M1 |
+| G3 | Panda meshes that are not byte-identical to franka_ros (link1, fingers, visual meshes) have no stated origin or terms of their own | 8 of 13 loaded STL files traced to franka_ros (Apache-2.0); the rest are covered only by robosuite's repository-level MIT license | Accept robosuite's MIT license as the stated terms for use; trace the remaining files before any redistribution of scene files | Stays open: robosuite's repository license gives terms for use but does not establish where these 5 files came from; trace them before any redistribution of scene files |
+| G4 | System packages (Ubuntu archive, Homebrew) were not pinned | Every run manifest (`afterslip.runs`) records a `system` section: FFmpeg path, version and whether its content matches the pinned build (`verified`), `MUJOCO_GL`, `PYOPENGL_PLATFORM`; on Linux the versions of the remaining system packages (`dpkg-query`); on macOS the macOS version. **Spike 2026-12-07:** the Linux rendering libraries come from the conda lock instead of the Ubuntu archive (§4). Current Mesa has no OSMesa (removed in 25.1), so Mesa is held at 25.0.5; OpenCV also needs `libGL.so.1`, from conda-forge `libgl`. In a clean Ubuntu 22.04 container with no system GL, OSMesa or GLib packages, the spike's run passed the full suite except for 2 tests whose demonstration file was not copied in. The macOS conda lock gains no packages. **Final check 2026-12-07 on the commit that adds the hold:** clean Ubuntu 22.04 container (emulated x86-64) with only `build-essential` and `cmake` from the archive, environment built from the locks, demonstration data prepared (`make data-can`): full test suite 135 passed, 1 expected failure, 0 skipped, with OSMesa rendering; clean macOS env from the locks: same result. Not verified: native Linux (CI runs on the first push), GPU/EGL rendering | Linux system packages reduced to `build-essential` and `cmake` (to build `egl-probe`); macOS needs none. **Risk:** the held Mesa 25.0.5 receives no updates. **Exit plan:** evaluate Mesa's software EGL rendering instead of OSMesa at the Python upgrade (D-1, after M0), or earlier if the pinned set stops resolving | **Closed 2026-12-07 by approved deviation:** the project lead accepted the Mesa 25.0.5 hold with the exit plan above, provided native Linux CI passes on the first push |
 
 ## Appendix A. Every locked Python package
 
@@ -122,18 +122,18 @@ All packages pinned in `requirements-linux.lock` and `requirements-macos.lock` (
 | networkx | 3.1 | Linux, macOS | BSD License (classifier) |  |
 | numba | 0.58.1 | Linux, macOS | BSD |  |
 | numpy | 1.24.4 | Linux, macOS | BSD-3-Clause |  |
-| nvidia-cublas-cu12 | 12.1.3.1 | Linux | NVIDIA Proprietary Software | CUDA runtime pulled in by torch on Linux; proprietary terms **not yet reviewed** |
-| nvidia-cuda-cupti-cu12 | 12.1.105 | Linux | NVIDIA Proprietary Software | CUDA runtime pulled in by torch on Linux; proprietary terms **not yet reviewed** |
-| nvidia-cuda-nvrtc-cu12 | 12.1.105 | Linux | NVIDIA Proprietary Software | CUDA runtime pulled in by torch on Linux; proprietary terms **not yet reviewed** |
-| nvidia-cuda-runtime-cu12 | 12.1.105 | Linux | NVIDIA Proprietary Software | CUDA runtime pulled in by torch on Linux; proprietary terms **not yet reviewed** |
-| nvidia-cudnn-cu12 | 9.1.0.70 | Linux | NVIDIA Proprietary Software | CUDA runtime pulled in by torch on Linux; proprietary terms **not yet reviewed** |
-| nvidia-cufft-cu12 | 11.0.2.54 | Linux | NVIDIA Proprietary Software | CUDA runtime pulled in by torch on Linux; proprietary terms **not yet reviewed** |
-| nvidia-curand-cu12 | 10.3.2.106 | Linux | NVIDIA Proprietary Software | CUDA runtime pulled in by torch on Linux; proprietary terms **not yet reviewed** |
-| nvidia-cusolver-cu12 | 11.4.5.107 | Linux | NVIDIA Proprietary Software | CUDA runtime pulled in by torch on Linux; proprietary terms **not yet reviewed** |
-| nvidia-cusparse-cu12 | 12.1.0.106 | Linux | NVIDIA Proprietary Software | CUDA runtime pulled in by torch on Linux; proprietary terms **not yet reviewed** |
-| nvidia-nccl-cu12 | 2.20.5 | Linux | NVIDIA Proprietary Software | CUDA runtime pulled in by torch on Linux; proprietary terms **not yet reviewed** |
-| nvidia-nvjitlink-cu12 | 12.9.86 | Linux | LicenseRef-NVIDIA-Proprietary | CUDA runtime pulled in by torch on Linux; proprietary terms **not yet reviewed** |
-| nvidia-nvtx-cu12 | 12.1.105 | Linux | NVIDIA Proprietary Software | CUDA runtime pulled in by torch on Linux; proprietary terms **not yet reviewed** |
+| nvidia-cublas-cu12 | 12.1.3.1 | Linux | NVIDIA Proprietary Software | CUDA runtime pulled in by torch on Linux; proprietary; same license named in PyPI metadata, bundled text not read; use accepted by the G2 decision (§4, §5) |
+| nvidia-cuda-cupti-cu12 | 12.1.105 | Linux | NVIDIA Proprietary Software | CUDA runtime pulled in by torch on Linux; proprietary; same license named in PyPI metadata, bundled text not read; use accepted by the G2 decision (§4, §5) |
+| nvidia-cuda-nvrtc-cu12 | 12.1.105 | Linux | NVIDIA Proprietary Software | CUDA runtime pulled in by torch on Linux; proprietary; same license named in PyPI metadata, bundled text not read; use accepted by the G2 decision (§4, §5) |
+| nvidia-cuda-runtime-cu12 | 12.1.105 | Linux | NVIDIA Proprietary Software | CUDA runtime pulled in by torch on Linux; proprietary; same license named in PyPI metadata, bundled text not read; use accepted by the G2 decision (§4, §5) |
+| nvidia-cudnn-cu12 | 9.1.0.70 | Linux | NVIDIA Proprietary Software | CUDA runtime pulled in by torch on Linux; proprietary; same license named in PyPI metadata, bundled text not read; use accepted by the G2 decision (§4, §5) |
+| nvidia-cufft-cu12 | 11.0.2.54 | Linux | NVIDIA Proprietary Software | CUDA runtime pulled in by torch on Linux; proprietary; same license named in PyPI metadata, bundled text not read; use accepted by the G2 decision (§4, §5) |
+| nvidia-curand-cu12 | 10.3.2.106 | Linux | NVIDIA Proprietary Software | CUDA runtime pulled in by torch on Linux; proprietary; same license named in PyPI metadata, bundled text not read; use accepted by the G2 decision (§4, §5) |
+| nvidia-cusolver-cu12 | 11.4.5.107 | Linux | NVIDIA Proprietary Software | CUDA runtime pulled in by torch on Linux; proprietary; same license named in PyPI metadata, bundled text not read; use accepted by the G2 decision (§4, §5) |
+| nvidia-cusparse-cu12 | 12.1.0.106 | Linux | NVIDIA Proprietary Software | CUDA runtime pulled in by torch on Linux; proprietary; same license named in PyPI metadata, bundled text not read; use accepted by the G2 decision (§4, §5) |
+| nvidia-nccl-cu12 | 2.20.5 | Linux | NVIDIA Proprietary Software | CUDA runtime pulled in by torch on Linux; proprietary; same license named in PyPI metadata, bundled text not read; use accepted by the G2 decision (§4, §5) |
+| nvidia-nvjitlink-cu12 | 12.9.86 | Linux | LicenseRef-NVIDIA-Proprietary | CUDA runtime pulled in by torch on Linux; proprietary; same license named in PyPI metadata, bundled text not read; use accepted by the G2 decision (§4, §5) |
+| nvidia-nvtx-cu12 | 12.1.105 | Linux | NVIDIA Proprietary Software | CUDA runtime pulled in by torch on Linux; proprietary; EULA text read in this wheel (§4); use accepted by the G2 decision |
 | oauthlib | 3.3.1 | Linux, macOS | BSD-3-Clause |  |
 | omegaconf | 2.3.0 | Linux, macOS | BSD License (classifier) |  |
 | opencv-python | 5.1.0.95 | Linux, macOS | Apache 2.0 |  |
@@ -190,3 +190,60 @@ All packages pinned in `requirements-linux.lock` and `requirements-macos.lock` (
 | werkzeug | 3.0.6 | Linux, macOS | BSD License (classifier) |  |
 | wheel | 0.45.1 | Linux, macOS | MIT License (classifier) |  |
 | zipp | 3.20.2 | Linux, macOS | MIT License (classifier) |  |
+
+## Appendix B. Every package in the conda lock
+
+All packages pinned in `conda-lock.yml` (interpreter and native libraries; build hashes in the lock), with the license as stated in the package's conda-forge record (anaconda.org), checked 2026-12-07. The Linux-only rendering libraries (Mesa, libglvnd, GLib and their dependencies) are discussed in §4 and §5 (G4). None is redistributed by this project. `tests/unit/test_artifacts_register.py` fails if this table and the lock disagree.
+
+| Package | Version | Platforms | License (as stated by source) | Note |
+|---|---|---|---|---|
+| _openmp_mutex | 4.5 | Linux | BSD-3-Clause |  |
+| bzip2 | 1.0.8 | Linux, macOS | bzip2-1.0.6 |  |
+| ca-certificates | 2026.11.20 | Linux, macOS | ISC |  |
+| ld_impl_linux-64 | 2.46.1 | Linux | GPL-3.0-only |  |
+| libdrm | 2.4.134 | Linux | MIT |  |
+| libexpat | 2.11.0 | Linux | MIT |  |
+| libffi | 3.7.0 | Linux, macOS | MIT |  |
+| libgcc | 16.2.0 | Linux | GPL-3.0-only WITH GCC-exception-3.1 |  |
+| libgl | 1.7.0 | Linux | LicenseRef-libglvnd | permissive MIT-style notice in the libglvnd README (§4) |
+| libglib | 2.90.2 | Linux | LGPL-2.1-or-later |  |
+| libglvnd | 1.7.0 | Linux | LicenseRef-libglvnd |  |
+| libglx | 1.7.0 | Linux | LicenseRef-libglvnd |  |
+| libgomp | 16.2.0 | Linux | GPL-3.0-only WITH GCC-exception-3.1 |  |
+| libiconv | 1.18 | Linux | LGPL-2.1-only |  |
+| libllvm20 | 20.1.8 | Linux | Apache-2.0 WITH LLVM-exception |  |
+| liblzma | 5.8.5 | Linux, macOS | 0BSD |  |
+| liblzma-devel | 5.8.5 | Linux, macOS | 0BSD |  |
+| libnsl | 2.0.1 | Linux | LGPL-2.1-only |  |
+| libpciaccess | 0.19 | Linux | MIT |  |
+| libsqlite | 3.54.1 | Linux, macOS | blessing |  |
+| libstdcxx | 16.2.0 | Linux | GPL-3.0-only WITH GCC-exception-3.1 |  |
+| libuuid | 2.42.4 | Linux | BSD-3-Clause |  |
+| libxcb | 1.17.0 | Linux | MIT |  |
+| libxcrypt | 4.4.38 | Linux | LGPL-2.1-or-later |  |
+| libxml2 | 2.15.4 | Linux | MIT |  |
+| libxml2-16 | 2.15.4 | Linux | MIT |  |
+| libzlib | 1.3.2 | Linux, macOS | Zlib |  |
+| mesalib | 25.0.5 | Linux | MIT | held at 25.0.5 (§5, G4) |
+| ncurses | 6.6 | Linux, macOS | X11 AND BSD-3-Clause |  |
+| openssl | 3.6.5 | Linux, macOS | Apache-2.0 |  |
+| pcre2 | 10.49 | Linux | BSD-3-Clause |  |
+| pip | 24.3.1 | Linux, macOS | MIT |  |
+| pthread-stubs | 0.4 | Linux | MIT |  |
+| python | 3.8.20 | Linux, macOS | Python-2.0 |  |
+| readline | 8.3 | Linux, macOS | GPL-3.0-only |  |
+| setuptools | 75.3.0 | Linux, macOS | MIT |  |
+| spirv-tools | 2025.5 | Linux | Apache-2.0 |  |
+| tk | 8.6.13 | Linux, macOS | TCL |  |
+| wheel | 0.45.1 | Linux, macOS | MIT |  |
+| xorg-libx11 | 1.8.14 | Linux | MIT |  |
+| xorg-libxau | 1.0.12 | Linux | MIT |  |
+| xorg-libxdmcp | 1.1.5 | Linux | MIT |  |
+| xorg-libxext | 1.3.7 | Linux | MIT |  |
+| xorg-libxrandr | 1.5.5 | Linux | MIT |  |
+| xorg-libxrender | 0.9.13 | Linux | MIT |  |
+| xorg-libxshmfence | 1.3.3 | Linux | MIT |  |
+| xz | 5.8.5 | Linux, macOS | 0BSD AND LGPL-2.1-or-later AND GPL-2.0-or-later |  |
+| xz-gpl-tools | 5.8.5 | Linux, macOS | 0BSD AND LGPL-2.1-or-later AND GPL-2.0-or-later |  |
+| xz-tools | 5.8.5 | Linux, macOS | 0BSD AND LGPL-2.1-or-later |  |
+| zstd | 1.5.7 | Linux | BSD-3-Clause |  |

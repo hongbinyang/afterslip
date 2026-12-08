@@ -6,6 +6,7 @@ import json
 
 import pytest
 
+from afterslip import runs
 from afterslip.evaluation.nominal import wilson_interval
 from afterslip.runs import RunRecord
 
@@ -24,9 +25,23 @@ def test_complete_run_writes_manifest_console_and_summary(tmp_path):
     assert manifest["kind"] == "test" and manifest["config"] == {"a": 1}
     assert {"commit", "modified", "reinflow_commit"} <= set(manifest["code"])
     assert manifest["versions"]["python"]
+    assert "version" in manifest["system"]["ffmpeg"]  # None when absent (gap G4)
     assert "hello from the run" in (tmp_path / "console.log").read_text()
     summary = _read(tmp_path, "summary.json")
     assert summary["status"] == "complete" and summary["result"] == {"value": 3}
+
+
+def test_system_components_never_stop_a_run(monkeypatch):
+    # A missing tool is recorded as None, never raised (ARTIFACTS.md gap G4).
+    def missing(*command, **kwargs):
+        raise FileNotFoundError(command[0])
+
+    monkeypatch.setattr(runs.subprocess, "run", missing)
+    found = runs.system_components()
+    assert "ffmpeg" in found and "mujoco_gl" in found
+    for table in ("apt",):
+        if table in found:
+            assert all(value is None for value in found[table].values())
 
 
 def test_interrupted_run_records_its_status_and_progress(tmp_path):

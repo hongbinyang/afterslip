@@ -30,13 +30,12 @@ jobs:
         with:
           submodules: true  # third_party/ReinFlow, pinned upstream code
 
-      # System libraries: OSMesa for rendering; GLib for OpenCV (imported by robosuite);
-      # a C toolchain and CMake to build egl-probe (a robomimic dependency without wheels).
+      # System packages: only a C toolchain and CMake, to build egl-probe (a robomimic
+      # dependency without wheels). Rendering libraries come pinned from the conda lock.
       - name: System packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential cmake libosmesa6-dev libgl1 libglib2.0-0
+          sudo apt-get install -y --no-install-recommends build-essential cmake
 
       - uses: conda-incubator/setup-miniconda@v3
         with:

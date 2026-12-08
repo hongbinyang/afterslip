@@ -1,4 +1,4 @@
-"""The artifact register lists every locked Python package (ARTIFACTS.md Appendix A; T0.3).
+"""The artifact register lists every locked package (ARTIFACTS.md Appendices A and B; T0.3).
 
 A lock change without the matching register update fails here, so both land in one commit.
 """
@@ -9,6 +9,7 @@ import re
 from pathlib import Path
 
 import pytest
+import yaml
 
 pytestmark = pytest.mark.unit
 
@@ -37,7 +38,7 @@ def _locked_packages() -> set[tuple[str, str]]:
 
 def _registered_packages() -> set[tuple[str, str]]:
     text = (ROOT / "ARTIFACTS.md").read_text()
-    appendix = text.split("## Appendix A.", 1)[1]
+    appendix = text.split("## Appendix A.", 1)[1].split("## Appendix B.", 1)[0]
     rows = re.findall(r"^\| ([^|\s]+) \| ([^|\s]+) \|", appendix, re.MULTILINE)
     return {(_normalize(name), version) for name, version in rows if name != "Package"}
 
@@ -50,3 +51,24 @@ def test_every_locked_package_is_registered():
 def test_register_lists_no_package_outside_the_locks():
     stale = _registered_packages() - _locked_packages()
     assert not stale, f"remove or update in ARTIFACTS.md Appendix A: {sorted(stale)}"
+
+
+def _conda_locked() -> set[tuple[str, str]]:
+    lock = yaml.safe_load((ROOT / "conda-lock.yml").read_text())
+    return {(p["name"], p["version"]) for p in lock["package"]}
+
+
+def _conda_registered() -> set[tuple[str, str]]:
+    appendix = (ROOT / "ARTIFACTS.md").read_text().split("## Appendix B.", 1)[1]
+    rows = re.findall(r"^\| ([^|\s]+) \| ([^|\s]+) \|", appendix, re.MULTILINE)
+    return {(name, version) for name, version in rows if name != "Package"}
+
+
+def test_every_conda_locked_package_is_registered():
+    missing = _conda_locked() - _conda_registered()
+    assert not missing, f"add to ARTIFACTS.md Appendix B: {sorted(missing)}"
+
+
+def test_conda_register_lists_no_package_outside_the_lock():
+    stale = _conda_registered() - _conda_locked()
+    assert not stale, f"remove or update in ARTIFACTS.md Appendix B: {sorted(stale)}"
