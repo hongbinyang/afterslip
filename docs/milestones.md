@@ -32,7 +32,7 @@ Status: draft. Scope and acceptance follow [requirements v1.1 draft](requirement
 
 **Demo:** recorded video of π₀ performing Can on fixture seeds (any rendering blocker reported); the snapshot round-trip test passing.
 
-**Decision points [open]:** canonical checkout and branch convention (0.0a); smoke-test platform (0.0c); artifact path (0.2b); reproduction tolerance, fixed before the run (0.3a); scripted-controller threshold and sample, fixed before assessment (0.5a); Core mitigation (0.5b; **decided 2026-12-07: M-aux**, [m0-mitigation-choice.md](m0-mitigation-choice.md)); any BLOCKED deviation; re-scope if the novelty review finds the RQ answered (0.6: **partially answered**, no re-scope, decided 2026-12-07, [m0-prior-work.md](m0-prior-work.md)).
+**Decision points [open]:** canonical checkout and branch convention (0.0a); smoke-test platform (0.0c); artifact path (0.2b); reproduction tolerance, fixed before the run (0.3a); scripted-controller threshold and sample, fixed before assessment (0.5a); Core mitigation (0.5b; **decided 2026-12-07: M-aux**, [m0-mitigation-choice.md](m0-mitigation-choice.md)); any BLOCKED deviation; re-scope if the novelty review finds the RQ answered (0.6: **partially answered**, no re-scope, decided 2026-12-07, [m0-prior-work.md](m0-prior-work.md)); M0 go/review (0.8: **M0 accepted, go for M1**, decided 2026-12-08, [reports/M0.md](../reports/M0.md)).
 
 **Review triggers:** no licensed demonstrations (Path 3); RQ already answered (0.6).
 
