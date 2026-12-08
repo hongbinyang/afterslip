@@ -93,7 +93,7 @@ Key technical risks: binding/version mismatch (0.2a); snapshot does not capture 
 | 1.2 | Run manifest + file logger: config, git commit, π₀ hash, seed, hardware, OS, backend, library versions, env steps, wall-clock | Manifest written for every run; unit test on schema (FR-TRK-01, -02) |
 | 1.3 | Checkpointing at fixed env-step intervals; resume support | Checkpoints appear at expected steps; resume reproduces step counter (FR-RL-06) |
 | 1.4 | Periodic validation-seed nominal evaluation during training (learning curves) | Curve plotted from logs (FR-TRK-04) |
-| 1.5 | Device adapter (cpu/cuda/mps) and a one-line device switch in config | Device selection is configurable; tested backends and limitations recorded (NFR-PORT-02, -04) |
+| 1.5 | Device adapter (cpu/cuda/mps, `auto`; TPU listed but refused until supported) and a one-line device switch in config | Device selection is configurable; the run record names the device used; tested backends and limitations recorded, TPU as unverified (NFR-PORT-02, -04) |
 | 1.5b | Vectorized rollouts with configurable worker count | Throughput measured for 1 and N workers (FR-ENV-06) |
 | 1.6 | Seed runner: launch 5 seeds, record failures, add seeds up to 8 launches; never overwrite a failed seed | Run table lists all launches incl. failures (FR-RL-07) |
 | 1.7 | Standalone evaluation command on any checkpoint using validation seeds | One documented command (FR-EVAL-07) |

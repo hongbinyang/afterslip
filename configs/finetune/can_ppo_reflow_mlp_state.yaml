@@ -30,7 +30,9 @@ normalization_path: ${oc.env:REINFLOW_DATA_DIR}/robomimic/can-state/normalizatio
 # with seed + i; later resets continue that environment's NumPy stream without reseeding.
 # Also seeds torch and NumPy in the main process.
 seed: 300000
-device: cpu
+# CPU on purpose: on an Apple M2 Pro, fine-tuning ran about 1.5x slower on MPS (docs/setup.md
+# §6.6), and `auto` would pick MPS there. Re-measure before changing it on other hardware.
+device: cpu   # auto | cpu | mps | cuda | cuda:N; tpu listed, not supported yet
 wandb: null                 # local logs only, no network logging (FR-TRK-02)
 skip_initial_eval: true     # upstream's in-training "eval" iterations are not our protocol
 

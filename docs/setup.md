@@ -23,7 +23,7 @@ Results are identical within a platform but not bit-identical across platforms (
 | Robot simulation framework | robosuite | 1.4.1 | Upstream pins `v1.4.1` |
 | Task suite and demonstrations | robomimic (task: Can) | v0.4.0, git commit `7c66e7a41b5d9dcc905b1a68346bfee1b49b79c9` | Not on PyPI; installed from git by commit (§2.2, D-3) |
 | Environment API | gym | 0.22.0 **[candidate]** | Pinned upstream. Our task interface (FR-ENV-03) exposes a Gymnasium-style API and wraps whatever the upstream environment uses |
-| Deep learning | PyTorch | ≥ 2.4.0 upstream; exact version pinned at 0.0b | Device chosen by config: `cpu`, `cuda`, `mps` (NFR-PORT-02) |
+| Deep learning | PyTorch | ≥ 2.4.0 upstream; exact version pinned at 0.0b | Device chosen by config: `cpu`, `cuda`, `mps`, and `auto` for fine-tuning (NFR-PORT-02); `tpu` listed, not supported yet (`afterslip/device.py`) |
 | RL fine-tuning algorithm | ReinFlow reference implementation | `release` branch, commit `e722e151bed767f3ffef47527cf697f2358af55d` (2026-04-24) | Git submodule `third_party/ReinFlow`, installed editable without its dependencies (§2.2). MIT license (repository `LICENSE`) |
 | Configuration | Hydra + OmegaConf | hydra-core 1.3.2, omegaconf 2.3.0 **[candidate]** | Used by upstream; our configs follow the same system |
 | Experiment tracking | Local file logger (always on) | — | FR-TRK-02. W&B (`wandb==0.17.7`, as pinned upstream) is installed because the upstream training code imports it, and is switched off by default (`afterslip.upstream`) |
@@ -224,6 +224,15 @@ Measured 2026-11-20 on an Apple M2 Pro (12 cores, 16 GB), macOS 26.6, torch 2.4.
 **Not measured:** CUDA GPUs; RL fine-tuning (policy updates plus many environments in parallel); rendering cost during training (none is planned for state-based training). The per-million-steps figure is for one process; how it scales with parallel environments on more cores is an assumption until measured in M1. Loss after 20 epochs was similar on both devices (about 0.39 on CPU, 0.42 on MPS); results are not bitwise identical across devices.
 
 **Recommendation for the full pretraining (0.3d):** Apple MPS on this machine, about 1 hour, with no cloud GPU needed; CPU is a fallback at about 4 hours. Command: `make pretrain-can DEVICE=mps`; step-by-step run card: [run-cards.md](run-cards.md).
+
+**Fine-tuning, CPU vs MPS (milestone 1.5, measured 2026-12-08).** Same machine, selected policy, 10 environments, `python -m afterslip.upstream.finetune --pilot --max-minutes 20 env.n_envs=10 device=cpu|mps`, the two runs one after the other. Averages of the 2 iterations with actor updates (12,000 environment steps each):
+
+| Device | Rollout s (of which simulator) | Update s | Wall s per iteration | Env steps/s | h per million env steps |
+|---|---|---|---|---|---|
+| CPU | 11.5 (11.1) | 5.6 | 17.1 | 703 | 0.395 |
+| Apple MPS | 13.3 (10.8) | 11.7 | 25.1 | 479 | 0.580 |
+
+MPS is about 1.5x slower overall, in every iteration including the warm-up. The simulator runs on the CPU either way. The policy calls during the rollout (10 observations per call, a CPU-to-GPU copy every step) take 0.4 s on the CPU and 2.6 s on MPS, and the PPO update (minibatches of 500 through 256–512-wide MLPs) 5.6 s and 11.7 s. These timings show where the slowdown occurs, not why; a plausible explanation, not measured here, is that at this size the fixed cost of each GPU operation and of the CPU-to-GPU copies outweighs the computation. Pretraining, with far more work per call and no simulator in the loop, is about 4x faster on MPS (above). **Decision (project lead, 2026-12-08):** fine-tuning stays on `device: cpu` on this machine; `auto` keeps its preference order (CUDA, MPS, CPU), which is not a speed ranking. On one batch with the same weights, the first PPO loss agrees between CPU and MPS within float32 rounding (about 1e-7, `tests/integration/test_finetune_device.py`); whole runs are not expected to match: among other differences, PPO shuffles minibatches with the device's random generator, and the CPU and MPS generators give different sequences. **Limits:** one run per device, 2 actor-update iterations each, one machine; the difference (about 45 %) is far above the iteration-to-iteration spread (about 3 %). Not measured: CUDA, more environments. Run records: `outputs/finetune-pilot/2026-12-08_11-49-02/` (CPU) and `2026-12-08_11-52-59/` (MPS), lead's machine.
 
 **Main guard:** any script that starts pretraining must run its work under `if __name__ == "__main__":`. On macOS the data-loader workers start new Python processes that re-import the script; without the guard, each worker starts another run and the job hangs (observed while measuring).
 

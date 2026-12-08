@@ -12,41 +12,18 @@ import pytest
 import torch
 
 from afterslip import seeds as seed_ranges
-from afterslip.evaluation.nominal import sha256
 from afterslip.upstream import finetune
-from afterslip.upstream.pretrain import load_config
 
 pytestmark = pytest.mark.integration
 
-CHUNKS = 10
 
-
-def _cfg(tiny_run, out, *extra):
-    return load_config(
-        finetune.CONFIG,
-        [
-            *finetune.PILOT_OVERRIDES,
-            "train.n_train_itr=3",
-            "env.n_envs=1",
-            f"train.n_steps={CHUNKS}",
-            f"base_policy_path={tiny_run / 'checkpoint' / 'last.pt'}",
-            f"logdir={out / 'upstream'}",
-            *extra,
-        ],
-    )
-
-
-def _base(tiny_run):
-    return {"checkpoint_sha256": sha256(tiny_run / "checkpoint" / "last.pt")}
-
-
-def test_pilot_records_iterations_and_updates_the_actor(tiny_run, tmp_path):
+def test_pilot_records_iterations_and_updates_the_actor(finetune_cfg, finetune_base, tmp_path):
     out = tmp_path / "pilot"
-    cfg = _cfg(tiny_run, out)
-    result = finetune.run(cfg, out, _base(tiny_run), max_minutes=10, pilot=True)
+    cfg = finetune_cfg(out)
+    result = finetune.run(cfg, out, finetune_base, max_minutes=10, pilot=True)
 
     # n_steps counts chunks: one iteration is n_steps x n_envs x act_steps env steps.
-    per_iteration = CHUNKS * 1 * cfg.act_steps
+    per_iteration = cfg.train.n_steps * cfg.env.n_envs * cfg.act_steps
     assert [it["env_steps"] for it in result["iterations"]] == [per_iteration] * 3
     assert result["env_steps"] == 3 * per_iteration
     assert [it["actor_updated"] for it in result["iterations"]] == [False, False, True]
@@ -77,27 +54,27 @@ def test_pilot_records_iterations_and_updates_the_actor(tiny_run, tmp_path):
     assert any(not torch.equal(tuned[k], base[k]) for k in shared)
 
 
-def test_the_time_limit_stops_the_run_and_keeps_its_record(tiny_run, tmp_path):
+def test_the_time_limit_stops_the_run_and_keeps_its_record(finetune_cfg, finetune_base, tmp_path):
     out = tmp_path / "limited"
-    cfg = _cfg(tiny_run, out, "train.n_train_itr=1000")
+    cfg = finetune_cfg(out, "train.n_train_itr=1000")
     with pytest.raises(finetune.TimeLimitReached):
-        finetune.run(cfg, out, _base(tiny_run), max_minutes=3 / 60, pilot=True)
+        finetune.run(cfg, out, finetune_base, max_minutes=3 / 60, pilot=True)
     summary = json.loads((out / "summary.json").read_text())
     assert summary["status"] == "failed" and "time limit" in summary["error"]
 
 
-def test_reset_seeds_outside_the_training_range_are_refused(tiny_run, tmp_path):
+def test_reset_seeds_outside_the_training_range_are_refused(finetune_cfg, finetune_base, tmp_path):
     out = tmp_path / "wrong-seeds"
-    cfg = _cfg(tiny_run, out, "seed=100000")  # the M0 validation range
+    cfg = finetune_cfg(out, "seed=100000")  # the M0 validation range
     with pytest.raises(ValueError, match="300000-399999"):
-        finetune.run(cfg, out, _base(tiny_run))
+        finetune.run(cfg, out, finetune_base)
     assert not out.exists()
 
 
-def test_a_run_never_writes_into_an_existing_record(tiny_run, tmp_path):
+def test_a_run_never_writes_into_an_existing_record(finetune_cfg, finetune_base, tmp_path):
     out = tmp_path / "existing"
     out.mkdir()
     (out / "summary.json").write_text("earlier evidence")
     with pytest.raises(FileExistsError):
-        finetune.run(_cfg(tiny_run, out), out, _base(tiny_run))
+        finetune.run(finetune_cfg(out), out, finetune_base)
     assert (out / "summary.json").read_text() == "earlier evidence"

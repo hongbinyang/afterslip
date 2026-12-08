@@ -12,6 +12,10 @@ What it adds around the upstream loop, without changing upstream code:
   own log folder inside the run folder;
 - per-iteration timings: wall time, time inside the vectorized environment step, and the
   PPO update (advantage computation plus gradient epochs), plus environment steps;
+- device selection: `device` is resolved first (afterslip.device), so the record names the
+  device used, never "auto";
+- the PPO dataset is converted to float32 before it moves to the device (float32_dataset),
+  which Apple MPS requires;
 - a hard time limit (--max-minutes): the run stops, is recorded as failed with its progress,
   and the environment subprocesses are closed.
 
@@ -35,9 +39,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import torch
 from omegaconf import DictConfig, OmegaConf
 
 from afterslip import seeds as seed_ranges
+from afterslip.device import resolve_device
 from afterslip.evaluation.nominal import check_provenance, chosen_policy, sha256
 from afterslip.runs import RunRecord
 from afterslip.upstream import REPO_ROOT
@@ -69,6 +75,55 @@ def _wrap(owner: Any, name: str, counter: dict, key: str) -> None:
             counter[key] += time.perf_counter() - start
 
     setattr(owner, name, timed)
+
+
+def float32_dataset(buffer) -> tuple:
+    """Upstream's PPOFlowBuffer.make_dataset, converted to float32 before moving to the device.
+
+    Upstream (third_party/ReinFlow/agent/finetune/reinflow/buffer.py:860) builds each tensor
+    as `torch.tensor(array, device=...).float()`: the NumPy float64 array becomes a float64
+    tensor on the device and is converted there. Apple MPS has no float64, so fine-tuning with
+    device=mps failed at the first update. Converting first gives the same float32 values
+    (bit-identical on the CPU) and makes one copy instead of two.
+
+    Buffer arrays (NumPy float64), returned in this order as float32 tensors on buffer.device
+    with the first two dimensions merged (flatten(0, 1)); callers unpack them by position:
+        obs_trajs["state"]   (n_steps, n_envs, cond_steps, obs_dim) = (.., .., 1, 23)
+        chains_trajs         (n_steps, n_envs, ft denoising steps + 1, horizon 4, action 7)
+        returns_trajs, value_trajs, advantages_trajs, logprobs_trajs    (n_steps, n_envs)
+    n_steps counts action chunks per environment in one iteration (train.n_steps).
+    """
+    device = buffer.device
+
+    def _to_device_f32(array):
+        return torch.as_tensor(array, dtype=torch.float32).to(device).flatten(0, 1)
+
+    obs = _to_device_f32(buffer.obs_trajs["state"])
+    chains = _to_device_f32(buffer.chains_trajs)
+    returns = _to_device_f32(buffer.returns_trajs)
+    values = _to_device_f32(buffer.value_trajs)
+    advantages = _to_device_f32(buffer.advantages_trajs)
+    logprobs = _to_device_f32(buffer.logprobs_trajs)
+    return obs, chains, returns, values, advantages, logprobs
+
+
+def use_float32_dataset(agent) -> None:
+    """Make the agent's buffer build its dataset with float32_dataset.
+
+    Upstream creates agent.buffer inside agent.init_buffer(), called at the start of
+    agent.run(), so init_buffer is wrapped to patch make_dataset on the new buffer instance.
+    Upstream classes stay unmodified, like the other launcher deviations (module docstring,
+    docs/setup.md §2.2).
+    """
+    orig_init_buffer = agent.init_buffer
+
+    def _wrapped_init_buffer(*args, **kwargs):
+        result = orig_init_buffer(*args, **kwargs)
+        buf = agent.buffer
+        buf.make_dataset = lambda: float32_dataset(buf)
+        return result
+
+    agent.init_buffer = _wrapped_init_buffer
 
 
 def instrument(agent, record: RunRecord, iterations: list[dict]) -> None:
@@ -181,6 +236,8 @@ def run(
 ) -> dict:
     import hydra.utils
 
+    # Before anything records the device, so the manifest names the one used, never "auto".
+    cfg.device = resolve_device(str(cfg.device))
     seeds = [int(cfg.seed) + i for i in range(int(cfg.env.n_envs))]
     if not all(s in seed_ranges.TRAINING for s in seeds):
         raise ValueError(f"initial env seeds {seeds[0]}-{seeds[-1]} leave 300000-399999")
@@ -212,6 +269,7 @@ def run(
         try:
             keep_shared_buffers_alive()
             agent = hydra.utils.get_class(cfg._target_)(cfg)
+            use_float32_dataset(agent)
             instrument(agent, record, iterations)
             agent.run()
             finished = True

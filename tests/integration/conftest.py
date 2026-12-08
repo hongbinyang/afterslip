@@ -5,6 +5,8 @@ from __future__ import annotations
 import pytest
 
 from afterslip.data import can_demos
+from afterslip.evaluation.nominal import sha256
+from afterslip.upstream import finetune
 from afterslip.upstream.pretrain import REPO_CONFIGS, load_config, run
 
 
@@ -24,3 +26,33 @@ def tiny_run(tmp_path_factory):
     ]
     run(load_config(REPO_CONFIGS / "pretrain" / "can_reflow_mlp_state.yaml", overrides))
     return folder
+
+
+@pytest.fixture
+def finetune_cfg(tiny_run):
+    """Build a tiny fine-tuning config: finetune_cfg(out, *overrides).
+
+    Starts from the tiny checkpoint: 3 iterations, one environment, 10 action chunks each.
+    """
+
+    def build(out, *extra):
+        return load_config(
+            finetune.CONFIG,
+            [
+                *finetune.PILOT_OVERRIDES,
+                "train.n_train_itr=3",
+                "env.n_envs=1",
+                "train.n_steps=10",
+                f"base_policy_path={tiny_run / 'checkpoint' / 'last.pt'}",
+                f"logdir={out / 'upstream'}",
+                *extra,
+            ],
+        )
+
+    return build
+
+
+@pytest.fixture
+def finetune_base(tiny_run):
+    """The base-policy entry of a fine-tuning record that starts from the tiny checkpoint."""
+    return {"checkpoint_sha256": sha256(tiny_run / "checkpoint" / "last.pt")}

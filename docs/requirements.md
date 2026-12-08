@@ -247,7 +247,7 @@ The expected visual behaviour (π₀ stalling after a drop, π_RL re-grasping) i
 | ID | Requirement |
 |---|---|
 | NFR-PORT-01 | The task interface, disturbance code, bank format, metrics and evaluation **SHALL** be platform-independent Python. |
-| NFR-PORT-02 | Device selection **SHALL** be a config option; device-specific code **SHALL** sit behind a small adapter. |
+| NFR-PORT-02 | Device selection **SHALL** be a config option; device-specific code **SHALL** sit behind a small adapter. Supported values: `cpu`, `mps`, `cuda`, and `auto` (a preference order over the available devices: CUDA, MPS, CPU; not a speed ranking). TPU is a future option: listed, refused until supported, and unverified. |
 | NFR-PORT-03 | An **environment and inference smoke test** (load π₀, run a few episodes, load bank states) **SHALL** pass on CPU on Linux x86-64, and **SHOULD** pass on macOS Apple Silicon. A CPU training smoke run **SHOULD** be attempted where the upstream code permits. |
 | NFR-PORT-04 | The milestone reports **SHALL** list the backends actually tested for training and evaluation. Untested backends **SHALL** be listed as unverified, and upstream accelerator requirements **SHALL** be recorded as known limitations. |
 

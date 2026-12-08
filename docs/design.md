@@ -184,6 +184,8 @@ Each run directory `outputs/<YYYYMMDD-HHMMSS>-<name>/` contains the resolved con
 
 **Implemented (0.3b, `afterslip/runs.py`):** pretraining and evaluation runs write `manifest.json` at the start (commit, branch, modified flag, submodule commit, command, resolved config, device, versions, platform), `console.log` (stdout and stderr as they happen) and `summary.json` at the end (`status`: complete, interrupted or failed, with error, duration, result, and the progress reached by a run that stopped early). Results are therefore read from the run folder, never copied from a terminal. Run folders: pretraining under `outputs/reinflow/log/…` (upstream's layout), evaluation under `outputs/eval/can-nominal/<YYYY-MM-DD_HH-MM-SS>/`.
 
+**Device (milestone 1.5, NFR-PORT-02):** the config names the device (`cpu`, `mps`, `cuda`, `cuda:N` or `auto`); `afterslip.device.resolve_device` turns it into the device actually used before the manifest is written, so a record never says "auto". An unavailable or unknown device is refused, never replaced: a measurement must belong to the device that was asked for. `tpu` is a listed option, refused as not supported yet (it needs `torch_xla`; reasons in `afterslip/device.py`). Fine-tuning uses it; pretraining and evaluation still pass the device string to torch unchanged. Upstream code that assumes float64 on the device is adapted in our launcher, not in the submodule (`afterslip.upstream.finetune.float32_dataset`). Which device is fastest depends on the workload and is measured, not assumed (setup.md §6.6).
+
 ## 9. Testing architecture
 
 | Topic | Decision |
@@ -277,4 +279,4 @@ D1 is proposed as the first hands-on implementation task. A code skeleton (inter
 | FR-TRK-01, -02 | §8 |
 | NFR-COD-01, NFR-PORT-03 | §9 |
 | FR-ART-01, -02, NFR-COD-02, NFR-LIC-01 | §10 |
-| NFR-PORT-01, -02 | §1, §2 (device selection by config is added with training in M1) |
+| NFR-PORT-01, -02 | §1, §2, §8 (device selection) |
