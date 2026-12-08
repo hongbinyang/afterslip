@@ -32,7 +32,7 @@ Status: draft. Scope and acceptance follow [requirements v1.1 draft](requirement
 
 **Demo:** recorded video of π₀ performing Can on fixture seeds (any rendering blocker reported); the snapshot round-trip test passing.
 
-**Decision points [open]:** canonical checkout and branch convention (0.0a); smoke-test platform (0.0c); artifact path (0.2b); reproduction tolerance, fixed before the run (0.3a); scripted-controller threshold and sample, fixed before assessment (0.5a); Core mitigation (0.5b); any BLOCKED deviation; re-scope if the novelty review finds the RQ answered.
+**Decision points [open]:** canonical checkout and branch convention (0.0a); smoke-test platform (0.0c); artifact path (0.2b); reproduction tolerance, fixed before the run (0.3a); scripted-controller threshold and sample, fixed before assessment (0.5a); Core mitigation (0.5b; **decided 2026-12-07: M-aux**, [m0-mitigation-choice.md](m0-mitigation-choice.md)); any BLOCKED deviation; re-scope if the novelty review finds the RQ answered (0.6: **partially answered**, no re-scope, decided 2026-12-07, [m0-prior-work.md](m0-prior-work.md)).
 
 **Review triggers:** no licensed demonstrations (Path 3); RQ already answered (0.6).
 
@@ -53,7 +53,7 @@ Status: draft. Scope and acceptance follow [requirements v1.1 draft](requirement
 | 0.4 | CPU smoke: load π₀, 3 episodes, load a fixture bank state; on Linux x86 CPU; in CI if feasible; attempt macOS arm64 | Smoke job passes, or BLOCKED with cause and an approved deviation; tested backends listed (NFR-PORT-03, -04) |
 | 0.4b | Snapshot spike: run 50 steps → save snapshot → run 100 more (trajectory A); restore → run the same 100 actions (trajectory B); assert qpos/qvel/object pose equal with tolerance 0 (same backend). Include controller goal state and RNG | Test passes, or documented list of missing state with a fix plan |
 | 0.5a | Candidate scripted Can controller feasibility: approach → grasp → lift → move → release using OSC deltas; nominal success on a predeclared sample of seeds | Success rate recorded; threshold, sample size and uncertainty fixed before assessment **[open]** |
-| 0.5b | Core mitigation choice: written comparison (implementation cost in upstream code, hyperparameter count, prior evidence) **[open]** | Decision recorded with rationale (FR-RL-04) |
+| 0.5b | Core mitigation choice: written comparison (implementation cost in upstream code, hyperparameter count, prior evidence); **decided: M-aux** | Decision recorded with rationale (FR-RL-04) |
 | 0.6 | Full-text prior-work review | Novelty classification in M0 report (FR-NOV-01) |
 | 0.7 | M1 compute estimate (environment steps and measured training throughput from a representative pilot; otherwise labelled assumptions and uncertainty) | Number + assumptions in M0 report |
 | 0.8 | M0 report: work done, measurements, costs, deviations, negative findings, go/review decision | `reports/M0.md` merged (FR-TRK-05) |
