@@ -1,13 +1,15 @@
 """Self-recording runs: every long run writes its own record into its run folder (FR-TRK-01).
 
-    manifest.json  at the start: code revision, command, config, device, versions, machine,
-                   and the system components outside the locks (ARTIFACTS.md §4, gap G4)
+    manifest.json  at the start: code revision, command, config, device, seed, input files
+                   with their sha256, hardware, versions, machine, and the system components
+                   outside the locks (ARTIFACTS.md §4, gap G4)
     console.log    everything the run prints (stdout and stderr), as it happens
     summary.json   at the end: status ("complete", "interrupted" or "failed"), result, duration
 
 Usage:
 
-    with RunRecord(folder, kind="evaluation", config=cfg_dict, device="mps") as record:
+    with RunRecord(folder, kind="finetuning", config=cfg_dict, device="mps",
+                   seed=300000, inputs={"base_policy": checkpoint_path}) as record:
         ...                          # the run
         record.finish(result_dict)   # what summary.json reports as the result
 
@@ -18,7 +20,9 @@ propagate.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import platform
 import subprocess
 import sys
@@ -76,6 +80,49 @@ def _run(*command: str) -> str | None:
     return out.stdout.strip()
 
 
+def _cpu_model() -> str | None:
+    if sys.platform == "darwin":
+        return _run("sysctl", "-n", "machdep.cpu.brand_string")
+    if sys.platform.startswith("linux"):
+        try:
+            for line in Path("/proc/cpuinfo").read_text().splitlines():
+                if line.startswith("model name"):
+                    return line.split(":", 1)[1].strip()
+        except OSError:
+            pass
+    return None
+
+
+def _memory_bytes() -> int | None:
+    try:
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    except (ValueError, OSError):
+        return None
+
+
+def _accelerators() -> dict[str, Any]:
+    """CUDA device names and MPS availability; None where torch could not be asked."""
+    found: dict[str, Any] = {"cuda": None, "mps": None}
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            found["cuda"] = [
+                torch.cuda.get_device_name(i) for i in range(torch.cuda.device_count())
+            ]
+        else:
+            found["cuda"] = []
+    except (ImportError, AttributeError, RuntimeError):
+        pass
+    try:
+        import torch
+
+        found["mps"] = bool(torch.backends.mps.is_available())
+    except (ImportError, AttributeError, RuntimeError):
+        pass
+    return found
+
+
 def system_components() -> dict[str, Any]:
     """FFmpeg and rendering settings in use, and versions of what the locks do not pin (gap G4).
 
@@ -112,6 +159,29 @@ def system_components() -> dict[str, Any]:
     return found
 
 
+def file_sha256(path: str | Path) -> str:
+    """SHA-256 of a file, read in 1 MiB blocks (checkpoints and datasets can be large)."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def hardware() -> dict[str, Any]:
+    """The machine the run used, best effort: anything that cannot be determined is None.
+
+    Keys: "cpu" (model name), "logical_cpus", "memory_bytes", and "accelerators", a dict with
+    "cuda" (list of device names; [] when torch sees no CUDA) and "mps" (bool).
+    """
+    return {
+        "cpu": _cpu_model(),
+        "logical_cpus": os.cpu_count(),
+        "memory_bytes": _memory_bytes(),
+        "accelerators": _accelerators(),
+    }
+
+
 class _Tee:
     """Writes to the original stream and to the run's console log."""
 
@@ -136,9 +206,17 @@ class _Tee:
 
 class RunRecord:
     def __init__(
-        self, folder: str | Path, kind: str, config: dict | None = None, device: str | None = None
+        self,
+        folder: str | Path,
+        kind: str,
+        config: dict | None = None,
+        device: str | None = None,
+        seed: int | None = None,
+        inputs: dict[str, str | Path] | None = None,
     ) -> None:
         self.folder = Path(folder)
+        self.seed = seed
+        self.inputs = inputs or {}
         self.kind = kind
         self.config = config
         self.device = device
@@ -151,6 +229,11 @@ class RunRecord:
         # empty folder is accepted; anything in it stops the run before any file is written.
         if self.folder.exists() and any(self.folder.iterdir()):
             raise FileExistsError(f"{self.folder} is not empty; choose a new run folder")
+        # Hashed before the folder exists: a missing input stops the run with nothing written.
+        inputs = {
+            name: {"path": str(Path(path).resolve()), "sha256": file_sha256(path)}
+            for name, path in self.inputs.items()
+        }
         self.folder.mkdir(parents=True, exist_ok=True)
         self._start = time.monotonic()
         manifest = {
@@ -163,6 +246,9 @@ class RunRecord:
             "versions": versions(),
             "system": system_components(),
             "machine": {"platform": platform.platform(), "processor": platform.processor()},
+            "seed": self.seed,
+            "inputs": inputs,
+            "hardware": hardware(),
         }
         self._write("manifest.json", manifest)
         self._log = open(self.folder / "console.log", "a", buffering=1)

@@ -35,6 +35,7 @@ def test_smoke_run_writes_the_record_and_holds_both_identities(tiny_run, tmp_pat
     assert summary["status"] == "complete" and summary["kind"] == "smoke"
     manifest = json.loads((tmp_path / "manifest.json").read_text())
     assert "platform" in manifest["machine"]
+    assert manifest["seed"] is None and set(manifest["inputs"]) == {"policy", "normalization"}
 
 
 def test_a_broken_restore_fails_the_check(tiny_run, tmp_path, monkeypatch):

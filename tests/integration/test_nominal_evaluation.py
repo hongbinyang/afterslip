@@ -97,6 +97,9 @@ def test_trial_run_writes_the_full_record(tiny_run, tmp_path):
     assert result["inference_steps"] == 1 and result["weights"] == "ema"
     manifest = json.loads((tmp_path / "manifest.json").read_text())
     assert manifest["kind"] == "evaluation" and manifest["config"]["checkpoint_sha256"]
+    # Episode seeds are per episode (config "seeds"); there is no single run seed.
+    assert manifest["seed"] is None
+    assert manifest["inputs"]["policy"]["sha256"] == result["checkpoint_sha256"]
     assert "episode 2/2" in (tmp_path / "console.log").read_text()
 
 

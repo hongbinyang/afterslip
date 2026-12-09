@@ -135,3 +135,11 @@ def test_upstream_pretraining_runs_on_the_config(tmp_path):
         assert report[weights]["dataset"].endswith("val.npz")
         assert report[weights]["samples"] == expected
         assert np.isfinite(report[weights]["loss"])
+
+
+def test_pretraining_records_its_seed_and_input_files(tiny_run):
+    manifest = json.loads((tiny_run / "manifest.json").read_text())
+    assert manifest["seed"] == manifest["config"]["seed"]
+    assert set(manifest["inputs"]) == {"training_data", "normalization"}
+    normalization = manifest["inputs"]["normalization"]["sha256"]
+    assert normalization == manifest["config"]["normalization_sha256"]

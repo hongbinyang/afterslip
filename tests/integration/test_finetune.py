@@ -36,6 +36,10 @@ def test_pilot_records_iterations_and_updates_the_actor(finetune_cfg, finetune_b
     assert manifest["config"]["pilot"] is True and manifest["config"]["network_logging"] is None
     first, last = manifest["config"]["initial_env_seeds"]
     assert first in seed_ranges.TRAINING and last in seed_ranges.TRAINING
+    # FR-TRK-01: the seed and the base policy (pi_0) are recorded where every run keeps them.
+    assert manifest["seed"] == cfg.seed == first
+    assert manifest["inputs"]["base_policy"]["sha256"] == finetune_base["checkpoint_sha256"]
+    assert set(manifest["inputs"]) == {"base_policy", "normalization"}
 
     # The fine-tuned actor moved away from the base policy it started from.
     # actor_old is the frozen base policy; actor_ft.policy the copy being fine-tuned.

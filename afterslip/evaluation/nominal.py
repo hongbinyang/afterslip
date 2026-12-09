@@ -404,7 +404,11 @@ def evaluate(
         "episodes_planned": len(seeds),
         "policy_seed_offset": POLICY_SEED_OFFSET,
     }
-    with RunRecord(out_dir, kind="evaluation", config=settings, device=device) as record:
+    # No single run seed: each episode has its own (settings above).
+    inputs = {"policy": checkpoint, "normalization": policy.cfg.normalization_path}
+    with RunRecord(
+        out_dir, kind="evaluation", config=settings, device=device, inputs=inputs
+    ) as record:
         task = RobosuiteCanTask(CanTaskConfig())
         suite = "m0-validation" if is_protocol else "trial"
         commit = code_revision()["commit"]

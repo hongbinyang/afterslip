@@ -115,7 +115,15 @@ def run(cfg: DictConfig) -> dict | None:
     # The statistics the policy is trained with; the evaluation checks it uses the same file.
     normalization_sha256 = hashlib.sha256(Path(cfg.normalization_path).read_bytes()).hexdigest()
     config["normalization_sha256"] = normalization_sha256
-    with RunRecord(cfg.logdir, kind="pretraining", config=config, device=cfg.device) as record:
+    inputs = {"training_data": cfg.train_dataset_path, "normalization": cfg.normalization_path}
+    with RunRecord(
+        cfg.logdir,
+        kind="pretraining",
+        config=config,
+        device=cfg.device,
+        seed=int(cfg.seed),
+        inputs=inputs,
+    ) as record:
         agent_class = hydra.utils.get_class(cfg._target_)
         agent_class(cfg).run()
 

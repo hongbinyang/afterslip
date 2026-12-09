@@ -83,14 +83,14 @@ Key technical risks: binding/version mismatch (0.2a); snapshot does not capture 
 
 **Demo:** learning curve of nominal validation success vs environment steps, with π₀'s level marked; videos of π₀ and a fine-tuned checkpoint on the same validation seeds.
 
-**Decision points [open]:** compute platform for training (cloud GPU or local); shared RL environment-step budget (1.10); continuation to M2.
+**Decision points:** compute platform for M1 training: local, on CPU (project lead, 2026-12-08; MPS and CUDA stay configurable, setup.md §6.6; a full-run duration is not guaranteed by the pilot measurement). **[open]:** shared RL environment-step budget (1.10); continuation to M2.
 
 **Review triggers:** none specific to M1 in requirements §10; the M1 actuals set the baseline for the "Core compute > 2× projection" trigger.
 
 | # | Item | DoD |
 |---|---|---|
-| 1.1 | Training entry point wrapping upstream ReinFlow behind `afterslip/rl/`; project config overrides only; local patches in `third_party/patches/` (NFR-COD-02) | Training smoke runs on a supported backend; CPU attempted and any upstream limitation recorded |
-| 1.2 | Run manifest + file logger: config, git commit, π₀ hash, seed, hardware, OS, backend, library versions, env steps, wall-clock | Manifest written for every run; unit test on schema (FR-TRK-01, -02) |
+| 1.1 | Training entry point wrapping upstream ReinFlow in `afterslip/upstream/` (`pretrain.py`, `finetune.py`); project config overrides only; local adaptations kept as runtime wrappers in those launchers, the submodule unmodified (NFR-COD-02) | Training smoke runs on a supported backend; CPU attempted and any upstream limitation recorded |
+| 1.2 | Run manifest + file logger: config, git commit, input file hashes (π₀, data), seed, hardware, OS, backend, library versions, env steps, wall-clock | Manifest written for every run kind; unit tests on its fields and an integration test on a real fine-tuning record (FR-TRK-01, -02) |
 | 1.3 | Checkpointing at fixed env-step intervals; resume support | Checkpoints appear at expected steps; resume reproduces step counter (FR-RL-06) |
 | 1.4 | Periodic validation-seed nominal evaluation during training (learning curves) | Curve plotted from logs (FR-TRK-04) |
 | 1.5 | Device adapter (cpu/cuda/mps, `auto`; TPU listed but refused until supported) and a one-line device switch in config | Device selection is configurable; the run record names the device used; tested backends and limitations recorded, TPU as unverified (NFR-PORT-02, -04) |

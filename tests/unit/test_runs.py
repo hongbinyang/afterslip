@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 
 import pytest
 
@@ -67,6 +69,79 @@ def test_a_run_never_writes_into_a_folder_with_files(tmp_path):
         pass
     assert earlier.read_text() == '{"status": "complete"}'
     assert sorted(p.name for p in tmp_path.iterdir()) == ["summary.json"]
+
+
+def test_manifest_records_the_seed_the_inputs_and_the_hardware(tmp_path):
+    data = tmp_path / "data.npz"
+    data.write_bytes(b"demonstrations")
+    out = tmp_path / "run"
+    with RunRecord(out, kind="test", seed=300000, inputs={"training_data": data}) as record:
+        record.finish({})
+    manifest = _read(out, "manifest.json")
+    assert manifest["seed"] == 300000
+    assert manifest["inputs"] == {
+        "training_data": {
+            "path": str(data.resolve()),
+            "sha256": hashlib.sha256(b"demonstrations").hexdigest(),
+        }
+    }
+    assert set(manifest["hardware"]) == {"cpu", "logical_cpus", "memory_bytes", "accelerators"}
+    # Existing readers keep working.
+    assert "platform" in manifest["machine"] and "config" in manifest
+
+
+def test_a_run_without_a_seed_or_inputs_says_so_explicitly(tmp_path):
+    with RunRecord(tmp_path, kind="test") as record:
+        record.finish({})
+    manifest = _read(tmp_path, "manifest.json")
+    assert "seed" in manifest and manifest["seed"] is None
+    assert manifest["inputs"] == {}
+
+
+def test_a_missing_input_stops_the_run_before_any_file_is_written(tmp_path):
+    out = tmp_path / "run"
+    with pytest.raises(FileNotFoundError), RunRecord(
+        out, kind="test", inputs={"policy": tmp_path / "absent.pt"}
+    ):
+        pass
+    assert not out.exists() or not any(out.iterdir())
+
+
+def test_hardware_describes_this_machine():
+    found = runs.hardware()
+    assert found["logical_cpus"] == os.cpu_count()
+    assert found["memory_bytes"] is None or found["memory_bytes"] > 2**30
+    assert set(found["accelerators"]) == {"cuda", "mps"}
+
+
+def test_hardware_probes_never_stop_a_run(monkeypatch):
+    # Each unknown value is None; nothing is guessed and nothing is raised. The errors are
+    # the ones each probe raises in practice: a missing tool or file, an unknown sysconf
+    # name, a torch build without the backend.
+    import torch
+
+    def fails_with(error):
+        def probe(*args, **kwargs):
+            raise error
+
+        return probe
+
+    monkeypatch.setattr(runs.subprocess, "run", fails_with(FileNotFoundError("sysctl")))
+    monkeypatch.setattr(os, "sysconf", fails_with(ValueError("unrecognized")))
+    monkeypatch.setattr(runs.Path, "read_text", fails_with(OSError("no /proc/cpuinfo")))
+    monkeypatch.setattr(torch.cuda, "is_available", fails_with(RuntimeError("no CUDA")))
+    monkeypatch.setattr(torch.backends.mps, "is_available", fails_with(RuntimeError("no MPS")))
+    found = runs.hardware()
+    assert found["cpu"] is None and found["memory_bytes"] is None
+    assert found["accelerators"] == {"cuda": None, "mps": None}
+
+
+def test_a_torch_build_without_the_mps_backend_does_not_stop_a_run(monkeypatch):
+    # Older or minimal torch builds have no torch.backends.mps at all.
+    import torch
+
+    monkeypatch.delattr(torch.backends, "mps")
+    assert runs.hardware()["accelerators"]["mps"] is None
 
 
 @pytest.mark.parametrize(

@@ -217,7 +217,9 @@ def smoke(
         "episode_seeds": list(EPISODE_SEEDS),
         "state": "in-memory snapshot; bank serialization and hashing are M2, not tested here",
     }
-    with RunRecord(out_dir, kind="smoke", config=settings, device=device) as record:
+    # No single run seed: each episode has its own (settings above).
+    inputs = {"policy": checkpoint, "normalization": policy.cfg.normalization_path}
+    with RunRecord(out_dir, kind="smoke", config=settings, device=device, inputs=inputs) as record:
         task = RobosuiteCanTask(CanTaskConfig())
         commit = code_revision()["commit"]
         episodes: list[Episode] = []

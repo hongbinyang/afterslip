@@ -256,7 +256,15 @@ def run(
         * int(cfg.act_steps),
     }
     iterations: list[dict] = []
-    with RunRecord(out_dir, kind="finetuning", config=settings, device=cfg.device) as record:
+    inputs = {"base_policy": cfg.base_policy_path, "normalization": cfg.normalization_path}
+    with RunRecord(
+        out_dir,
+        kind="finetuning",
+        config=settings,
+        device=cfg.device,
+        seed=int(cfg.seed),
+        inputs=inputs,
+    ) as record:
 
         def stop(signum, frame):
             raise TimeLimitReached(f"time limit of {max_minutes} minutes reached")

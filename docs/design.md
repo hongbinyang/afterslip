@@ -29,14 +29,13 @@ afterslip/                     Python package (src layout below is equivalent; f
     base.py                    Policy protocol, reset/reconstruction rule (§6)
   eval/
     episodes.py                episode runner, per-episode JSONL records (§7)
-  runtime.py                   run manifest: commit, config, versions, hardware (§8)
+  runs.py                      run record: manifest (commit, config, seed, input hashes, hardware), log, summary (§8)
 configs/                       Hydra configs (task, recorder, eval)
 tests/
   conftest.py                  shared fixtures: seeds, environment factory, generated fixture bank (§9)
   unit/  integration/  smoke/
 third_party/
   ReinFlow/                    git submodule, pinned commit [to add at 0.2a]
-  patches/                     reviewable local patches, if any
 outputs/                       git-ignored: runs, videos, logs, manifests
 pyproject.toml                 package metadata, tool configuration (pytest, ruff, mypy)
 environment.yml, conda-lock.yml, requirements-*.lock    environment definition (setup.md §4)
@@ -183,6 +182,31 @@ Implemented for the nominal evaluation (`afterslip/evaluation/nominal.py`, 0.3b)
 Each run directory `outputs/<YYYYMMDD-HHMMSS>-<name>/` contains the resolved config, `manifest.json` (git commit and dirty flag, submodule commit, platform, CPU/GPU, backend, Python and key package versions via `importlib.metadata`, start and end time), logs, episode records and videos. The manifest is written with standard library tools only.
 
 **Implemented (0.3b, `afterslip/runs.py`):** pretraining and evaluation runs write `manifest.json` at the start (commit, branch, modified flag, submodule commit, command, resolved config, device, versions, platform), `console.log` (stdout and stderr as they happen) and `summary.json` at the end (`status`: complete, interrupted or failed, with error, duration, result, and the progress reached by a run that stopped early). Results are therefore read from the run folder, never copied from a terminal. Run folders: pretraining under `outputs/reinflow/log/…` (upstream's layout), evaluation under `outputs/eval/can-nominal/<YYYY-MM-DD_HH-MM-SS>/`.
+
+**What every run records (milestone 1.2, FR-TRK-01):**
+
+| FR-TRK-01 item | file | key |
+|---|---|---|
+| config | `manifest.json` | `config` (the run's resolved settings) |
+| git commit | `manifest.json` | `code.commit`, `code.modified`, `code.reinflow_commit` |
+| artifact hashes | `manifest.json` | `inputs.<name>.sha256`, with `inputs.<name>.path` (absolute) |
+| seed | `manifest.json` | `seed` |
+| hardware | `manifest.json` | `hardware`: `cpu`, `logical_cpus`, `memory_bytes`, `accelerators.cuda` (device names), `accelerators.mps` |
+| OS | `manifest.json` | `machine.platform`; `system.macos` or `system.apt` |
+| backend | `manifest.json` | `device`: fine-tuning records the device chosen by `resolve_device` (never `auto`); pretraining, evaluation and smoke record the device string they were given, as passed to torch |
+| library versions | `manifest.json` | `versions` |
+| environment steps | `summary.json` | `result.env_steps` (fine-tuning) |
+| wall-clock | `summary.json` | `duration_s`; per-iteration times in `result.iterations` (fine-tuning) |
+
+`seed` and `inputs` mean different things per run kind:
+
+| kind | `seed` | `inputs` |
+|---|---|---|
+| pretraining | `cfg.seed`: seeds torch, NumPy and the data loader | `training_data` (`train.npz`), `normalization` |
+| fine-tuning | `cfg.seed`: environment *i* is seeded once with `seed + i`; also seeds torch and NumPy in the main process | `base_policy` (π₀'s checkpoint), `normalization` |
+| evaluation, smoke | `null`: each episode has its own seed, listed in `config` | `policy` (the evaluated checkpoint), `normalization` |
+
+Input files are hashed before the run folder is created, so a missing file stops the run with nothing written. Hardware is probed without any network service; a probe that fails records `null` rather than a guess, and `accelerators.cuda` is `[]` when torch reports no CUDA. Existing keys (`config`, `machine`) are unchanged.
 
 **Device (milestone 1.5, NFR-PORT-02):** the config names the device (`cpu`, `mps`, `cuda`, `cuda:N` or `auto`); `afterslip.device.resolve_device` turns it into the device actually used before the manifest is written, so a record never says "auto". An unavailable or unknown device is refused, never replaced: a measurement must belong to the device that was asked for. `tpu` is a listed option, refused as not supported yet (it needs `torch_xla`; reasons in `afterslip/device.py`). Fine-tuning uses it; pretraining and evaluation still pass the device string to torch unchanged. Upstream code that assumes float64 on the device is adapted in our launcher, not in the submodule (`afterslip.upstream.finetune.float32_dataset`). Which device is fastest depends on the workload and is measured, not assumed (setup.md §6.6).
 
