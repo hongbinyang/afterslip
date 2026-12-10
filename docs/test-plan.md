@@ -82,6 +82,14 @@ Some rows contain both: the Core part and the project-check part are labelled se
 | T1.10 | 1.10 | FR-RL-05, §7.4 | A | Budget proposal | Check that the budget derivation cites only validation-seed curves and compute | No test seed or test bank referenced | Core |
 | D1 | — | — | — | — | Learning curve figure; videos of π₀ and a fine-tuned checkpoint on the same validation seeds | — | Non-gating |
 
+**T1.3 as implemented (milestone 1.3):** integration tests in `tests/integration/test_finetune.py`, run by `make test` on the tiny fine-tuning config (one environment, 40 env steps per iteration, 3 iterations, checkpoint interval 40 or 80, CPU). They exercise the checkpoint and resume mechanics, not a full-length run:
+
+- (a) checkpoints appear at every interval boundary, plus a final one only off a boundary; incompatible intervals and evaluating configs are refused with nothing written.
+- Graceful interruption: `KeyboardInterrupt` (as Ctrl-C) raised while the last checkpoint is written; the temporary file is removed, the run is recorded as interrupted, and only complete checkpoints remain.
+- Hard kill: a run in its own process is killed with SIGKILL while writing the last checkpoint (the kill is triggered from inside the save, so it lands at that exact point every time); no cleanup runs, a partial `.tmp` file and no `summary.json` are left, and `latest_checkpoint` selects the latest complete checkpoint, never the partial file.
+- (b) both interrupted runs are resumed from their latest complete checkpoint into a new folder, and only the missing iteration runs. The graceful-interruption test also checks that the main process's generator states equal the checkpoint's right after the restore, and that the manifest records the source checkpoint (path, sha256) and what was not restored; the hard-kill test checks the resumed run's counters. A run resumed from the 80-step checkpoint of an uninterrupted run ends with the same counters, optimizer step counts, learning rates and scheduler state as that run.
+- Not tested separately: a kill at an arbitrary, untimed moment. Whatever the moment, the run folder holds only complete checkpoints and at most one partial `.tmp`, which is the case tested.
+
 ---
 
 ## 4. M2 Bank + design lock

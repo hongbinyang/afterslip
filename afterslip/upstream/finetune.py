@@ -16,6 +16,8 @@ What it adds around the upstream loop, without changing upstream code:
   device used, never "auto";
 - the PPO dataset is converted to float32 before it moves to the device (float32_dataset),
   which Apple MPS requires;
+- checkpoints at fixed environment-step intervals in <run>/checkpoints/ (afterslip.checkpoints,
+  milestone 1.3), replacing upstream's own saving;
 - a hard time limit (--max-minutes): the run stops, is recorded as failed with its progress,
   and the environment subprocesses are closed.
 
@@ -28,6 +30,9 @@ actor updates), no in-training evaluation, a checkpoint only at the end, labelle
 A pilot says nothing about whether fine-tuning helps.
 
     python -m afterslip.upstream.finetune --pilot [--max-minutes 20] [env.n_envs=8 device=cpu]
+
+A stopped run continues in a new folder with --resume <run folder or checkpoint file>, given
+the same overrides; settings that would change training are refused (checkpoints.py).
 """
 
 from __future__ import annotations
@@ -42,6 +47,7 @@ from typing import Any
 import torch
 from omegaconf import DictConfig, OmegaConf
 
+from afterslip import checkpoints
 from afterslip import seeds as seed_ranges
 from afterslip.device import resolve_device
 from afterslip.evaluation.nominal import check_provenance, chosen_policy, sha256
@@ -52,7 +58,7 @@ from afterslip.upstream.pretrain import REPO_CONFIGS, load_config
 CONFIG = REPO_CONFIGS / "finetune" / "can_ppo_reflow_mlp_state.yaml"
 DEFAULT_OUT = REPO_ROOT / "outputs" / "finetune-pilot"
 CLOSE_TIMEOUT_S = 60  # a normal close waits at most this long for the env processes
-PILOT_OVERRIDES = ["train.n_train_itr=4", "train.save_model_freq=1000000"]
+PILOT_OVERRIDES = ["train.n_train_itr=4"]
 PILOT_NOTE = (
     "Pilot run for the compute estimate (milestone 0.7): a few iterations measure cost only; "
     "they say nothing about whether fine-tuning helps. Its checkpoint is not for evaluation."
@@ -126,10 +132,76 @@ def use_float32_dataset(agent) -> None:
     agent.init_buffer = _wrapped_init_buffer
 
 
+def install_checkpoints(
+    agent, folder: Path, interval: int, device: str, compatibility: dict
+) -> list[Path]:
+    """Replace upstream's save_model with ours; return the list of files written (grows).
+
+    Upstream calls agent.save_model() once at the end of every iteration, after the update
+    and before itr += 1 (train_ppo_flow_agent.py:199). Its own version writes last.pt every
+    iteration and state_{itr}.pt into <logdir>/checkpoint/; ours never calls it, so that
+    folder stays empty and <run>/checkpoints/ is the only place checkpoints are written.
+
+    After each iteration:
+      - on an interval boundary (checkpoints.is_boundary on agent.cnt_train_step):
+        write checkpoints.checkpoint_name(steps);
+      - else, after the last planned iteration (agent.itr == agent.n_train_itr - 1):
+        write checkpoints.checkpoint_name(steps, final=True).
+    Use checkpoints.checkpoint_data and checkpoints.write_checkpoint.
+
+    Must run before instrument(), which wraps whatever save_model is installed then.
+    """
+    written: list[Path] = []
+
+    def save_model() -> None:
+        steps = int(agent.cnt_train_step)
+        if checkpoints.is_boundary(steps, interval):
+            final = False
+        elif int(agent.itr) == int(agent.n_train_itr) - 1:
+            final = True  # the run ends between two boundaries
+        else:
+            return
+        path = folder / checkpoints.checkpoint_name(steps, final=final)
+        data = checkpoints.checkpoint_data(agent, device, compatibility, final=final)
+        checkpoints.write_checkpoint(data, path)
+        written.append(path)
+        print(f"checkpoint: {path.name}", flush=True)
+
+    agent.save_model = save_model
+    return written
+
+
+def install_resume(agent, data: dict, device: str) -> None:
+    """Make the agent continue from a checkpoint instead of starting at iteration 0.
+
+    Upstream's run() calls init_buffer(), then prepare_run() (which sets cnt_train_step to
+    0), then starts the loop at agent.itr. Wrapping prepare_run so that it ends with
+    checkpoints.restore_training_state(agent, data, device) puts the restored state in
+    place just before the first iteration.
+
+    Upstream's own resume (resume_path, resume_training) is not used: it repeats the saved
+    iteration, does not restore the schedulers, adds n_train_itr to the planned total and
+    forces an evaluation iteration first (docs/design.md, section 8.1). So
+    agent.resume must be False; raise RuntimeError otherwise.
+    """
+    if agent.resume:
+        raise RuntimeError(
+            "upstream's own resume (resume_path) is set; resume with run(..., resume=...) only"
+        )
+    prepare_run = agent.prepare_run
+
+    def prepare_run_then_restore() -> None:
+        prepare_run()  # upstream: cnt_train_step = 0, among other set-up
+        checkpoints.restore_training_state(agent, data, device)
+
+    agent.prepare_run = prepare_run_then_restore
+
+
 def instrument(agent, record: RunRecord, iterations: list[dict]) -> None:
     """Time each upstream iteration; one entry per iteration in `iterations`.
 
-    Only instance attributes are replaced; the upstream classes stay unmodified.
+    Only instance attributes are replaced; the upstream classes stay unmodified. Must run
+    after install_resume, so that a resumed run counts its steps from the restored counter.
     """
     counter = {"env_step_s": 0.0, "advantage_s": 0.0, "update_s": 0.0}
     state = {"start": time.perf_counter(), "steps": 0}
@@ -141,9 +213,16 @@ def instrument(agent, record: RunRecord, iterations: list[dict]) -> None:
     def init_buffer_then_wrap():
         init_buffer()
         _wrap(agent.buffer, "update", counter, "advantage_s")
-        state["start"] = time.perf_counter()  # the loop starts here
 
     agent.init_buffer = init_buffer_then_wrap
+    prepare_run = agent.prepare_run
+
+    def prepare_run_then_start():
+        prepare_run()  # zeroes the counters, or restores them when resuming (install_resume)
+        state["start"] = time.perf_counter()  # the loop starts here
+        state["steps"] = int(agent.cnt_train_step)
+
+    agent.prepare_run = prepare_run_then_start
     save_model = agent.save_model
 
     def save_model_then_close_iteration():
@@ -178,8 +257,12 @@ def instrument(agent, record: RunRecord, iterations: list[dict]) -> None:
 
 
 def summarize(iterations: list[dict], cfg: DictConfig) -> dict:
-    """Steady-state figures: iteration 0 is warm-up; update cost from actor iterations."""
-    steady = [it for it in iterations if it["iteration"] >= 1]
+    """Steady-state figures: the first iteration is warm-up; update cost from actor iterations.
+
+    The first iteration of a run (iterations[0]) is slower: imports, first environment steps,
+    first allocations. For a resumed run that is not iteration 0.
+    """
+    steady = iterations[1:]
     actor = [it for it in iterations if it["actor_updated"]]
     out: dict[str, Any] = {"warm_up_iteration": iterations[0] if iterations else None}
     if steady:
@@ -233,11 +316,25 @@ def run(
     base: dict,
     max_minutes: float | None = None,
     pilot: bool = False,
+    resume: Path | None = None,
 ) -> dict:
     import hydra.utils
 
     # Before anything records the device, so the manifest names the one used, never "auto".
     cfg.device = resolve_device(str(cfg.device))
+    # Checked before the run folder exists: a bad interval or an evaluating config writes nothing.
+    per_iteration = checkpoints.env_steps_per_iteration(
+        int(cfg.train.n_steps), int(cfg.env.n_envs), int(cfg.act_steps)
+    )
+    interval = checkpoints.check_interval(int(cfg.train.checkpoint_every_env_steps), per_iteration)
+    checkpoints.check_training_only(cfg)
+    compatibility = checkpoints.compatibility(cfg)
+    resume_data = None
+    if resume is not None:
+        resume_data = checkpoints.load_checkpoint(resume, cfg.device)
+        checkpoints.check_compatible(resume_data["compatibility"], compatibility)
+        if resume_data["completed_iterations"] >= int(cfg.train.n_train_itr):
+            raise ValueError(f"{resume} already completed all {cfg.train.n_train_itr} iterations")
     seeds = [int(cfg.seed) + i for i in range(int(cfg.env.n_envs))]
     if not all(s in seed_ranges.TRAINING for s in seeds):
         raise ValueError(f"initial env seeds {seeds[0]}-{seeds[-1]} leave 300000-399999")
@@ -251,12 +348,15 @@ def run(
         "initial_env_seeds": [seeds[0], seeds[-1]],  # later resets continue each stream
         "network_logging": None if cfg.wandb is None else "wandb (check!)",
         "max_minutes": max_minutes,
-        "env_steps_per_iteration": int(cfg.train.n_steps)
-        * int(cfg.env.n_envs)
-        * int(cfg.act_steps),
+        "env_steps_per_iteration": per_iteration,
+        "checkpoint_every_env_steps": interval,
+        "resume": None,
     }
     iterations: list[dict] = []
     inputs = {"base_policy": cfg.base_policy_path, "normalization": cfg.normalization_path}
+    if resume is not None and resume_data is not None:
+        inputs["resume_checkpoint"] = str(resume)
+        settings["resume"] = checkpoints.resume_record(resume, resume_data)
     with RunRecord(
         out_dir,
         kind="finetuning",
@@ -273,11 +373,17 @@ def run(
             signal.signal(signal.SIGALRM, stop)
             signal.alarm(max(1, int(max_minutes * 60)))
         agent = None
+        written: list[Path] = []
         finished = False
         try:
             keep_shared_buffers_alive()
             agent = hydra.utils.get_class(cfg._target_)(cfg)
             use_float32_dataset(agent)
+            written = install_checkpoints(
+                agent, out_dir / "checkpoints", interval, cfg.device, compatibility
+            )
+            if resume_data is not None:
+                install_resume(agent, resume_data, cfg.device)
             instrument(agent, record, iterations)
             agent.run()
             finished = True
@@ -291,7 +397,7 @@ def run(
             "iterations": iterations,
             "env_steps": sum(it["env_steps"] for it in iterations),
             **summarize(iterations, cfg),
-            "checkpoint_dir": str(Path(cfg.logdir) / "checkpoint"),
+            "checkpoints": [p.name for p in written],
         }
         record.finish(result)
         print(f"\nRun record: {out_dir} (manifest.json, console.log, summary.json)")
@@ -306,7 +412,16 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--run", type=Path, default=None, help="default: the selected policy")
     parser.add_argument("--normalization-sha256", default=None, help="for runs before 0.3b")
     parser.add_argument("--out", type=Path, default=None)
+    parser.add_argument(
+        "--resume",
+        type=Path,
+        default=None,
+        help="checkpoint file, or a run folder (its latest checkpoint); repeat the overrides",
+    )
     args = parser.parse_args(argv)
+    resume = args.resume
+    if resume is not None and resume.is_dir():
+        resume = checkpoints.latest_checkpoint(resume / "checkpoints")
 
     out = args.out or DEFAULT_OUT / datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     run_dir, norm, ckpt, chosen_by = chosen_policy(args.run, args.normalization_sha256)
@@ -334,7 +449,9 @@ def main(argv: list[str] | None = None) -> None:
         "normalization_provenance": source,
     }
     print(f"Fine-tuning from {checkpoint} ({chosen_by})", flush=True)
-    run(cfg, out, base, args.max_minutes, args.pilot)
+    if resume is not None:
+        print(f"Resuming from {resume}", flush=True)
+    run(cfg, out, base, args.max_minutes, args.pilot, resume)
 
 
 if __name__ == "__main__":

@@ -210,6 +210,37 @@ Input files are hashed before the run folder is created, so a missing file stops
 
 **Device (milestone 1.5, NFR-PORT-02):** the config names the device (`cpu`, `mps`, `cuda`, `cuda:N` or `auto`); `afterslip.device.resolve_device` turns it into the device actually used before the manifest is written, so a record never says "auto". An unavailable or unknown device is refused, never replaced: a measurement must belong to the device that was asked for. `tpu` is a listed option, refused as not supported yet (it needs `torch_xla`; reasons in `afterslip/device.py`). Fine-tuning uses it; pretraining and evaluation still pass the device string to torch unchanged. Upstream code that assumes float64 on the device is adapted in our launcher, not in the submodule (`afterslip.upstream.finetune.float32_dataset`). Which device is fastest depends on the workload and is measured, not assumed (setup.md §6.6).
 
+### 8.1 Checkpoints and resume (milestone 1.3, FR-RL-06)
+
+Fine-tuning runs for hours, so it writes checkpoints at fixed environment-step intervals and can continue from one. The pinned upstream code saves and resumes, but not well enough to rely on (`train_ppo_flow_agent.py`, `train_ppo_agent.py`):
+
+| # | upstream behaviour | effect |
+|---|---|---|
+| 1 | a checkpoint saved after iteration k stores `itr = k`; resume starts the loop at k | iteration k runs twice; the step counter counts it twice |
+| 2 | learning-rate schedulers are saved but not loaded | the cosine schedule restarts from warm-up |
+| 3 | `n_train_itr += itr` on resume | a resumed run trains another full `n_train_itr`, not up to the planned total |
+| 4 | the running reward scaler and the random-number generators are not saved | the scaler starts empty; random streams restart |
+| 5 | the first iteration after a resume is forced into evaluation mode | one iteration with no update and no counted steps |
+| 6 | `last.pt` every iteration and `state_{itr}.pt` at `save_model_freq` | intervals in iterations, not environment steps; files outside the run record |
+
+Upstream stays unmodified: `afterslip.upstream.finetune` replaces the agent's `save_model` and wraps its `prepare_run` (instance attributes only, like the other runtime wrappers there), and `afterslip/checkpoints.py` holds the logic. Decided 2026-12-09 by the project lead and product manager:
+
+- **Interval.** `train.checkpoint_every_env_steps`, in environment steps (one action in one environment; upstream's `cnt_train_step` counts the same). One iteration is `n_steps × n_envs × act_steps` env steps (12,000 in the Can config), and a checkpoint can only be written between iterations, so the interval must be a whole number of iterations; anything else is refused before the run folder exists, never rounded. Runs that evaluate during training (`val_freq` within the run) are refused too: an evaluation iteration adds no env steps and would break the counter invariant below.
+- **Files.** `<run>/checkpoints/step_%09d.pt` at every boundary, and `final_step_%09d.pt` at the end only if the end is not a boundary. Nine zero-padded digits keep names in step order within each prefix. Upstream's `checkpoint/` folder stays empty.
+- **Contents.** A dict that loads with `torch.load(..., weights_only=True)`: format number, counters (`completed_iterations`, `env_steps`, `env_steps_per_iteration`, with `env_steps == completed_iterations × env_steps_per_iteration` checked on write and on load), device type, model, both optimizers and learning-rate schedulers, the running reward scaler's statistics, the main process's generator states (Python, NumPy, torch CPU and the device's) in plain form, and the compatibility record. Layout: the module docstring of `afterslip/checkpoints.py`.
+- **Writes** go to a temporary file in the same folder, then `os.replace`: a crash leaves no checkpoint or a whole one. An error or Ctrl-C removes the temporary file; a hard kill (SIGKILL) can leave a partial `….pt.tmp`, which is never chosen for a resume. An existing checkpoint is never replaced.
+- **Resume** (`--resume <checkpoint or run folder>`; a folder means its latest checkpoint by env steps) runs into a **new** run folder. Before that folder exists, the checkpoint is loaded and checked (format, same device type, counters), its compatibility record must equal the current run's (problem dimensions, `env`, `model` and `train` settings including the planned total, and the sha256 of the base policy and normalization file; the device string, checkpoint interval and logging settings may differ), and a run with no iterations left is refused. Right after upstream's `prepare_run`, the counters, model (strict), optimizers, schedulers, reward scaler and, last, the generators are restored, so the run continues with the next iteration to the planned total.
+- **Not restored:** the environment processes' generators and episodes in progress. Every environment starts a new episode, seeded as at the start of a run. A resumed run continues the same training but is not a bit-exact replay of an uninterrupted one, and its manifest says so.
+
+What a fine-tuning run records about checkpoints and resume:
+
+| file | key |
+|---|---|
+| `manifest.json` | `config.checkpoint_every_env_steps`, `config.env_steps_per_iteration` |
+| `manifest.json` | `config.resume`: `null` for a new run; for a resumed run the source `checkpoint`, its `completed_iterations` and `env_steps`, `restored` (what the checkpoint held and was put back) and `not_restored` (with reasons) |
+| `manifest.json` | `inputs.resume_checkpoint`: the source checkpoint's path and sha256 (resumed runs only) |
+| `summary.json` | `result.checkpoints`: the files this run wrote; `result.env_steps` counts this run's steps only |
+
 ## 9. Testing architecture
 
 | Topic | Decision |
@@ -301,6 +332,7 @@ D1 is proposed as the first hands-on implementation task. A code skeleton (inter
 | FR-ART-03, FR-DIS-10, FR-POL-04 | §6 |
 | FR-EVAL-04 (subset), FR-EVAL-07 | §7 |
 | FR-TRK-01, -02 | §8 |
+| FR-RL-06 | §8.1 |
 | NFR-COD-01, NFR-PORT-03 | §9 |
 | FR-ART-01, -02, NFR-COD-02, NFR-LIC-01 | §10 |
 | NFR-PORT-01, -02 | §1, §2, §8 (device selection) |

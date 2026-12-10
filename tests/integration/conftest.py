@@ -29,25 +29,32 @@ def tiny_run(tmp_path_factory):
 
 
 @pytest.fixture
-def finetune_cfg(tiny_run):
-    """Build a tiny fine-tuning config: finetune_cfg(out, *overrides).
+def finetune_overrides(tiny_run):
+    """The overrides of a tiny fine-tuning config: finetune_overrides(out, *extra).
 
     Starts from the tiny checkpoint: 3 iterations, one environment, 10 action chunks each.
     """
 
     def build(out, *extra):
-        return load_config(
-            finetune.CONFIG,
-            [
-                *finetune.PILOT_OVERRIDES,
-                "train.n_train_itr=3",
-                "env.n_envs=1",
-                "train.n_steps=10",
-                f"base_policy_path={tiny_run / 'checkpoint' / 'last.pt'}",
-                f"logdir={out / 'upstream'}",
-                *extra,
-            ],
-        )
+        return [
+            *finetune.PILOT_OVERRIDES,
+            "train.n_train_itr=3",
+            "env.n_envs=1",
+            "train.n_steps=10",
+            f"base_policy_path={tiny_run / 'checkpoint' / 'last.pt'}",
+            f"logdir={out / 'upstream'}",
+            *extra,
+        ]
+
+    return build
+
+
+@pytest.fixture
+def finetune_cfg(finetune_overrides):
+    """Build a tiny fine-tuning config: finetune_cfg(out, *overrides)."""
+
+    def build(out, *extra):
+        return load_config(finetune.CONFIG, finetune_overrides(out, *extra))
 
     return build
 
