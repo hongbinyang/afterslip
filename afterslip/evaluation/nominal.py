@@ -26,6 +26,11 @@ and not changed since (docs/run-cards.md).
     python -m afterslip.evaluation.nominal                  # evaluate the selected policy
     python -m afterslip.evaluation.nominal --run <folder>   # evaluate another run explicitly
     python -m afterslip.evaluation.nominal --episodes 5     # trial: fixture seeds, no verdict
+    python -m afterslip.evaluation.nominal --checkpoint <file or fine-tuning run folder>
+
+--checkpoint (milestone 1.7) evaluates a fine-tuning checkpoint on the same seeds, without a
+pass/fail verdict (success rate and Wilson interval only); a fine-tuning run folder means its
+latest complete checkpoint. A pretraining run's checkpoint/last.pt is evaluated as with --run.
 """
 
 from __future__ import annotations
@@ -42,6 +47,7 @@ import numpy as np
 
 from afterslip import seeds as seed_ranges
 from afterslip.data.can_demos import observation_vector
+from afterslip.evaluation import policies
 from afterslip.runs import REPO_ROOT, RunRecord, code_revision
 
 SEEDS = tuple(seed_ranges.M0_VALIDATION)
@@ -72,11 +78,23 @@ def sha256(path: Path) -> str:
 
 
 class Policy:
-    """The pretrained flow policy with the protocol's inference settings."""
+    """A pretrained or fine-tuned flow policy with the protocol's inference settings.
+
+    Both kinds hold the same network (afterslip.evaluation.policies); everything that can be
+    refused is refused here, before any episode: an unknown checkpoint layout, a different
+    architecture, and, for a fine-tuning checkpoint, a normalization file other than the one
+    it was trained with. Set for the evaluation record:
+        kind                            "pretraining" or "finetuning"
+        weights                         which weights run: "ema" or "actor_ft.policy"
+        progress                        policies.training_progress of the checkpoint
+        normalization_sha256            sha256 of the normalization file loaded
+        recorded_normalization_sha256   the checkpoint's own record of it (None: pretraining)
+    """
 
     def __init__(self, checkpoint: Path, device: str = "cpu") -> None:
         import hydra.utils
         import torch
+        from omegaconf import OmegaConf
 
         from afterslip.upstream.pretrain import load_config
 
@@ -84,7 +102,18 @@ class Policy:
         self.device = device
         self.model = hydra.utils.instantiate(self.cfg.model)
         state = torch.load(checkpoint, map_location=device, weights_only=True)
-        self.model.load_state_dict(state[WEIGHTS])
+        # Every check comes before the load, so a refusal names its real cause.
+        self.kind = policies.checkpoint_kind(state)
+        section = OmegaConf.to_container(self.cfg.model.network, resolve=True)
+        assert isinstance(section, dict)  # a config section, so always a dict
+        policies.check_network_config(state, {str(k): v for k, v in section.items()})
+        self.normalization_sha256 = sha256(Path(self.cfg.normalization_path))
+        self.recorded_normalization_sha256 = policies.check_normalization(
+            state, self.normalization_sha256
+        )
+        weights, self.weights = policies.network_weights(state)
+        self.model.load_state_dict(weights)  # strict: every key must match
+        self.progress = policies.training_progress(state)
         self.model.eval()
         stats = np.load(self.cfg.normalization_path)
         self.obs_min, self.obs_max = stats["obs_min"], stats["obs_max"]
@@ -360,6 +389,18 @@ def check_provenance(
     return actual, expected, source
 
 
+def common_settings(policy: Policy, seeds: tuple[int, ...], is_protocol: bool) -> dict:
+    """Record entries every evaluation has, whatever the checkpoint kind."""
+    return {
+        "protocol_run": is_protocol,
+        "inference_steps": INFERENCE_STEPS,
+        "actions_per_chunk": policy.horizon_steps,
+        "seeds": [seeds[0], seeds[-1]],
+        "episodes_planned": len(seeds),
+        "policy_seed_offset": POLICY_SEED_OFFSET,
+    }
+
+
 def evaluate(
     run_dir: Path,
     out_dir: Path,
@@ -369,8 +410,7 @@ def evaluate(
     run_chosen_by: str = "given",
     expected_checkpoint: str | None = None,
 ):
-    from afterslip.tasks.robosuite_can import CanTaskConfig, RobosuiteCanTask
-
+    """Evaluate a pretraining run's final checkpoint by the M0 protocol (with its verdict)."""
     seeds = SEEDS if episodes is None else TRIAL_SEEDS[:episodes]
     is_protocol = episodes is None
     checkpoint = Path(run_dir) / "checkpoint" / "last.pt"
@@ -388,7 +428,7 @@ def evaluate(
     )
     settings = {
         "protocol": "docs/m0-evaluation-protocol.md",
-        "protocol_run": is_protocol,
+        "checkpoint_kind": policy.kind,
         "pretraining_run": str(run_dir),
         "pretraining_run_chosen_by": run_chosen_by,
         "checkpoint": str(checkpoint),
@@ -397,13 +437,90 @@ def evaluate(
         "normalization_sha256": actual,
         "normalization_expected_sha256": expected,
         "normalization_provenance": source,
-        "weights": WEIGHTS,
-        "inference_steps": INFERENCE_STEPS,
-        "actions_per_chunk": policy.horizon_steps,
-        "seeds": [seeds[0], seeds[-1]],
-        "episodes_planned": len(seeds),
-        "policy_seed_offset": POLICY_SEED_OFFSET,
+        "weights": policy.weights,
+        **common_settings(policy, seeds, is_protocol),
     }
+    return run_episodes(policy, checkpoint, policy_hash, seeds, settings, out_dir, device, True)
+
+
+def finetuned_settings(policy: Policy, checkpoint: Path, policy_hash: str) -> dict:
+    """Record entries naming a fine-tuning checkpoint and what was checked about it.
+
+    "finetuning_run" is the run the checkpoint is inferred to come from, from its location and
+    matching inputs (policies.finetuning_run), not a verified source; None when no run can be
+    inferred. "finetuning_run_check" says how it was inferred, or why not.
+    The normalization file was checked against the checkpoint's own record when `policy`
+    was built (policies.check_normalization).
+    """
+    run, run_check = policies.finetuning_run(
+        checkpoint, policy.progress["base_policy_sha256"], policy.normalization_sha256
+    )
+    return {
+        "protocol": "docs/m0-evaluation-protocol.md",
+        "checkpoint_kind": policy.kind,
+        "finetuning_run": None if run is None else str(run),
+        "finetuning_run_check": run_check,
+        "checkpoint": str(checkpoint),
+        "checkpoint_sha256": policy_hash,
+        "training_progress": policy.progress,
+        "weights": policy.weights,
+        "normalization": str(policy.cfg.normalization_path),
+        "normalization_sha256": policy.normalization_sha256,
+        "normalization_expected_sha256": policy.recorded_normalization_sha256,
+        "normalization_provenance": "recorded by the fine-tuning checkpoint",
+    }
+
+
+def evaluate_checkpoint(
+    checkpoint: Path,
+    out_dir: Path,
+    episodes: int | None = None,
+    device: str = "cpu",
+    normalization_sha256: str | None = None,
+):
+    """Evaluate one checkpoint file (--checkpoint) on the protocol's seeds.
+
+    A fine-tuning checkpoint is reported without a pass/fail verdict (decided 2026-12-09):
+    success rate and Wilson interval, with pi_0's M0 result (reports/M0.md, same seeds) as
+    context. A pretraining checkpoint is evaluated through its run, exactly as --run does;
+    only a run's final checkpoint (<run>/checkpoint/last.pt) is, as the M0 protocol fixed it.
+    Everything that can be refused is refused before the run folder exists.
+    """
+    checkpoint = Path(checkpoint)
+    policy = Policy(checkpoint, device=device)
+    if policy.kind == policies.PRETRAINING:
+        if checkpoint.name != "last.pt" or checkpoint.parent.name != "checkpoint":
+            raise ProvenanceError(
+                f"{checkpoint} is not a pretraining run's final checkpoint "
+                "(<run>/checkpoint/last.pt), the only one the M0 protocol evaluates"
+            )
+        run_dir = checkpoint.parent.parent
+        return evaluate(
+            run_dir, out_dir, episodes, device, normalization_sha256, "given (--checkpoint)"
+        )
+    seeds = SEEDS if episodes is None else TRIAL_SEEDS[:episodes]
+    policy_hash = sha256(checkpoint)
+    settings = {
+        **finetuned_settings(policy, checkpoint, policy_hash),
+        **common_settings(policy, seeds, episodes is None),
+    }
+    return run_episodes(policy, checkpoint, policy_hash, seeds, settings, out_dir, device, False)
+
+
+def run_episodes(
+    policy: Policy,
+    checkpoint: Path,
+    policy_hash: str,
+    seeds: tuple[int, ...],
+    settings: dict,
+    out_dir: Path,
+    device: str,
+    gate: bool,
+):
+    """Run the episodes and write the run record. `gate`: apply the M0 pass threshold."""
+    from afterslip.tasks.robosuite_can import CanTaskConfig, RobosuiteCanTask
+
+    is_protocol = bool(settings["protocol_run"])
     # No single run seed: each episode has its own (settings above).
     inputs = {"policy": checkpoint, "normalization": policy.cfg.normalization_path}
     with RunRecord(
@@ -448,17 +565,18 @@ def evaluate(
             "successes": successes,
             "success_rate": successes / len(results),
             "wilson_95": [round(low, 4), round(high, 4)],
-            "pass_threshold": f">= {PASS_SUCCESSES}/{len(SEEDS)}",
-            "passed": (successes >= PASS_SUCCESSES) if is_protocol else None,
+            "pass_threshold": f">= {PASS_SUCCESSES}/{len(SEEDS)}" if gate else None,
+            "passed": (successes >= PASS_SUCCESSES) if is_protocol and gate else None,
         }
         record.finish(result)
-        verdict = (
-            "trial run, no verdict"
-            if not is_protocol
-            else "PASS"
-            if result["passed"]
-            else "BELOW THRESHOLD (review per protocol)"
-        )
+        if not is_protocol:
+            verdict = "trial run, no verdict"
+        elif not gate:
+            verdict = "no verdict for a fine-tuned checkpoint; compare with reports/M0.md"
+        elif result["passed"]:
+            verdict = "PASS"
+        else:
+            verdict = "BELOW THRESHOLD (review per protocol)"
         print(
             f"\nSuccesses {successes}/{len(results)} = {successes / len(results):.1%}, "
             f"95% Wilson interval {low:.1%}-{high:.1%}: {verdict}"
@@ -478,6 +596,12 @@ def main(argv: list[str] | None = None) -> None:
     evaluation = sub.add_parser("run", help="evaluate (default command)")
     for p in (parser, evaluation):
         p.add_argument("--run", type=Path, default=None, help="default: the selected policy")
+        p.add_argument(
+            "--checkpoint",
+            type=Path,
+            default=None,
+            help="a checkpoint file, or a fine-tuning run folder (its latest checkpoint)",
+        )
         p.add_argument("--episodes", type=int, default=None, help="trial on N fixture seeds")
         p.add_argument("--device", default="cpu")
         p.add_argument("--out", type=Path, default=None)
@@ -492,6 +616,13 @@ def main(argv: list[str] | None = None) -> None:
         )
         return
     out = args.out or DEFAULT_OUT / datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    if args.checkpoint is not None:
+        if args.run is not None:
+            parser.error("give --run or --checkpoint, not both")
+        checkpoint = policies.resolve_checkpoint(args.checkpoint)
+        print(f"Evaluating checkpoint {checkpoint}", flush=True)
+        evaluate_checkpoint(checkpoint, out, args.episodes, args.device, args.normalization_sha256)
+        return
     run, norm, ckpt, chosen_by = chosen_policy(args.run, args.normalization_sha256)
     print(f"Evaluating pretraining run {run} ({chosen_by})", flush=True)
     evaluate(run, out, args.episodes, args.device, norm, chosen_by, expected_checkpoint=ckpt)

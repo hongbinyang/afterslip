@@ -193,11 +193,12 @@ EPISODES ?=
 NORM_SHA ?=
 REPLACE ?=
 CKPT_SHA ?=
+CHECKPOINT ?=
 select-policy:  ## Record which pretrained Can policy eval-can evaluates (RUN= if several finished; CKPT_SHA=, NORM_SHA=)
 	"$(ENV_PYTHON)" -m afterslip.evaluation.nominal select $(if $(RUN),--run "$(RUN)") $(if $(CKPT_SHA),--checkpoint-sha256 $(CKPT_SHA)) $(if $(NORM_SHA),--normalization-sha256 $(NORM_SHA)) $(if $(REPLACE),--replace)
 
-eval-can:  ## Evaluate the selected policy by the M0 protocol (RUN= another run, EPISODES=n trial)
-	"$(ENV_PYTHON)" -m afterslip.evaluation.nominal $(if $(RUN),--run "$(RUN)") $(if $(EPISODES),--episodes $(EPISODES)) $(if $(NORM_SHA),--normalization-sha256 $(NORM_SHA))
+eval-can:  ## Evaluate the selected policy by the M0 protocol (RUN= another run, CHECKPOINT= a file or fine-tuning run, EPISODES=n trial)
+	"$(ENV_PYTHON)" -m afterslip.evaluation.nominal $(if $(RUN),--run "$(RUN)") $(if $(CHECKPOINT),--checkpoint "$(CHECKPOINT)") $(if $(EPISODES),--episodes $(EPISODES)) $(if $(NORM_SHA),--normalization-sha256 $(NORM_SHA))
 
 finetune-pilot:  ## Fine-tuning compute pilot from the selected policy (0.7): a few iterations per configuration
 	"$(ENV_PYTHON)" scripts/compute/finetune_pilot.py

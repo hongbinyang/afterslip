@@ -177,6 +177,55 @@ Fields for disturbances and re-grasps are added in M2 without renaming these.
 
 Implemented for the nominal evaluation (`afterslip/evaluation/nominal.py`, 0.3b), with two additions from the M0 protocol: `policy_seed` (reset seed + 1000000, applied to a PyTorch generator only) and `error` (an episode that raised is recorded, never replaced). `episode_id` is `<suite>-<seed>`; `suite` is `m0-validation` or `trial`.
 
+### 7.1 Evaluating any checkpoint (milestone 1.7, FR-EVAL-07)
+
+One command evaluates a supported project checkpoint, pretraining or fine-tuning:
+
+```
+python -m afterslip.evaluation.nominal --checkpoint <file or fine-tuning run folder> [--episodes n]
+make eval-can CHECKPOINT=<file or fine-tuning run folder> [EPISODES=n]
+```
+
+A fine-tuning run folder means its latest complete checkpoint, chosen as a resume chooses it (§8.1). Anything else is refused, never evaluated approximately. Decided 2026-12-09 by the project lead and product manager:
+
+- **Seeds.** The M0 validation seeds 100000–100199, for fine-tuned checkpoints too, so both policies meet the same scenes (`docs/seeds.md`). Trials (`--episodes n`) use fixture seeds; final-test seeds are never used.
+- **No verdict for a fine-tuned checkpoint.** The record gives the success rate and its 95% Wilson interval, with π₀'s M0 result (`reports/M0.md`) as context; `pass_threshold` and `passed` are `null`. A claim of improvement needs its own paired analysis.
+- **A pretraining checkpoint** is accepted only as `<run>/checkpoint/last.pt` and is evaluated through its run, exactly as `--run` does, with the M0 verdict and provenance checks.
+
+**Two kinds of checkpoint, one network.** The evaluator builds upstream's `ReFlow` from `configs/pretrain/can_reflow_mlp_state.yaml`; its only weights are `network.<k>`, one `FlowMLP` (3 × 512 residual MLP; input 23-D state; 4 × 7 action chunk; 32-D time embedding). `afterslip/evaluation/policies.py` reads them from either kind:
+
+| kind | file | keys at the top | network weights |
+|---|---|---|---|
+| pretraining | `<run>/checkpoint/last.pt` | `epoch`, `model`, `ema` | `state["ema"]`: `network.<k>` (the EMA weights the M0 protocol fixed) |
+| fine-tuning | `<run>/checkpoints/step_*.pt`, `final_step_*.pt` | `format`, `model`, …, `compatibility` | `state["model"]["actor_ft.policy.<k>"]`, renamed to `network.<k>` |
+| upstream fine-tuning | `<run>/upstream/checkpoint/last.pt` | `itr`, `model`, … | not supported: refused |
+
+A fine-tuning checkpoint's `model` is the whole PPO agent: `actor_ft.policy` (the fine-tuned network, the one evaluated), `actor_ft.explore_noise_net` (exploration noise, training only), `actor_old` (the frozen π₀) and `critic`. Fine-tuning has no EMA: it starts from π₀'s EMA weights and tunes `actor_ft.policy` directly. The kind is decided from the keys only.
+
+**Why one evaluator is right for both.** Upstream's action for a fine-tuned policy in evaluation mode (`PPOFlow.get_actions(eval_mode=True)`, `third_party/ReinFlow/model/flow/ft_ppo/ppoflow.py`) is: initial noise z ~ N(0, I); one flow step `x = z + v(z, t=0, state)` with `actor_ft.policy`'s velocity; clamp to [−1, 1]; no exploration noise. That is `ReFlow.sample(inference_steps=1, z=z)` with that network. Observations and actions are scaled identically (upstream's `robomimic_lowdim` wrapper, `clamp_obs` off). The one deliberate difference: upstream draws z from the global torch generator, the protocol from a generator seeded per episode (reset seed + 1,000,000). An integration test checks that, on a tiny fine-tuned checkpoint, the two give equal actions for the same sampled states and initial noise.
+
+**Checked before loading, and before any run folder exists** (`Policy.__init__`, in this order), so a refusal names its real cause and leaves no evidence behind:
+
+1. the kind: an unknown layout, or a fine-tuning `format` other than this code's, is refused;
+2. the architecture: a fine-tuning checkpoint records its network's resolved config (`compatibility["model"]["policy"]`), which must equal the evaluator's `model.network`; every difference is named. A strict load alone compares names and shapes, so a setting without weights (`activation_type`, `residual_style`) would load cleanly and run a different function;
+3. the normalization file: its sha256 must equal the one the fine-tuning checkpoint recorded (`compatibility["normalization_sha256"]`). Another file feeds the network numbers it was never trained on and scales its actions wrongly, without any error. A pretraining checkpoint records none; its expected hash comes from its run or the selection, as in M0;
+4. a strict load of the network weights: every key must match.
+
+**The record** (`manifest.json` `config`; `summary.json` `result`) uses the pretraining names where the meaning is the same, so later analysis (1.4) reads either:
+
+| entry | example (fine-tuning) | meaning |
+|---|---|---|
+| `checkpoint_kind`, `weights` | `"finetuning"`, `"actor_ft.policy"` | which network ran (`"pretraining"`, `"ema"` for π₀) |
+| `finetuning_run`, `finetuning_run_check` (pretraining: `pretraining_run`) | `<run>`, or `null`; how it was inferred, or why not | the run the checkpoint is inferred to come from, where its manifest and learning curve are; an inference, not a verified source (below) |
+| `checkpoint`, `checkpoint_sha256` | | the exact file; always recorded, and what identifies the evaluated policy |
+| `training_progress` | `{"completed_iterations", "env_steps", "final", "base_policy_sha256"}` | where on the learning curve, and built on which π₀ (pretraining: `{"epoch"}`) |
+| `normalization_sha256`, `normalization_expected_sha256`, `normalization_provenance` | equal hashes; `"recorded by the fine-tuning checkpoint"` | what was checked, against whose record |
+| `pass_threshold`, `passed` | `null`, `null` | no verdict for fine-tuned checkpoints |
+
+**Which run a fine-tuning checkpoint came from.** A checkpoint file does not name its run, and `--checkpoint` accepts a file anywhere, for example a copied or renamed one. So `finetuning_run` names a run only when one can be inferred: the file is where fine-tuning writes it (`<run>/checkpoints/step_*.pt` or `final_step_*.pt`) and that run's `manifest.json` records the same base policy and normalization file (sha256) as the checkpoint's own compatibility record. `finetuning_run_check` then begins "inferred, not verified"; otherwise `finetuning_run` is `null` and the check says why ("unknown: …"). The checkpoint's path and sha256 always identify what was evaluated. The run is an inferred candidate, never a verified source: two runs can share both input hashes, so a file placed into another run's `checkpoints/` folder cannot be told apart. Verifying it would need the checkpoint to name its run, a change to the checkpoint format (§8.1), and is not part of 1.7.
+
+**Not covered:** evaluating upstream's own fine-tuning checkpoints or other architectures; periodic evaluation during training and learning curves (1.4); a statistical comparison between π₀ and a fine-tuned policy.
+
 ## 8. Run manifest and outputs (FR-TRK-01, -02)
 
 Each run directory `outputs/<YYYYMMDD-HHMMSS>-<name>/` contains the resolved config, `manifest.json` (git commit and dirty flag, submodule commit, platform, CPU/GPU, backend, Python and key package versions via `importlib.metadata`, start and end time), logs, episode records and videos. The manifest is written with standard library tools only.
@@ -330,7 +379,8 @@ D1 is proposed as the first hands-on implementation task. A code skeleton (inter
 | FR-ENV-04, NFR-REP-03 | §4 |
 | FR-EVAL-06 | §5 |
 | FR-ART-03, FR-DIS-10, FR-POL-04 | §6 |
-| FR-EVAL-04 (subset), FR-EVAL-07 | §7 |
+| FR-EVAL-04 (subset) | §7 |
+| FR-EVAL-07 | §7.1 |
 | FR-TRK-01, -02 | §8 |
 | FR-RL-06 | §8.1 |
 | NFR-COD-01, NFR-PORT-03 | §9 |

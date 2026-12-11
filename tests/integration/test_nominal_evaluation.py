@@ -8,11 +8,13 @@ real policy is never evaluated in tests, and trials never use the validation see
 from __future__ import annotations
 
 import json
+import shutil
 
 import h5py
 import numpy as np
 import pytest
 import torch
+from omegaconf import OmegaConf
 
 from afterslip.data import can_demos
 from afterslip.evaluation import nominal
@@ -133,7 +135,6 @@ def test_evaluation_refuses_an_existing_run_folder(tiny_run, tmp_path):
 
 def _older_run(tiny_run, tmp_path):
     """A copy of the run without its record, like pretraining runs from before 0.3b."""
-    import shutil
 
     older = tmp_path / "older-run"
     shutil.copytree(tiny_run / "checkpoint", older / "checkpoint")
@@ -224,7 +225,6 @@ def test_the_default_command_evaluates_the_selected_policy(tiny_run, tmp_path, s
 
 
 def _finished_copy(tiny_run, root, stamp):
-    import shutil
 
     run = root / "can_pre_reflow_mlp_state_ta4_td100" / stamp
     shutil.copytree(tiny_run, run)
@@ -248,3 +248,200 @@ def test_selection_verifies_an_expected_checkpoint_hash(tiny_run, selection_file
     good = nominal.sha256(tiny_run / "checkpoint" / "last.pt")
     chosen = nominal.select_policy(tiny_run, checkpoint_sha256=good)
     assert chosen["checkpoint_sha256_verified"] is True
+
+
+# --- milestone 1.7: evaluating a fine-tuned checkpoint -----------------------------------
+
+
+@pytest.fixture(scope="module")
+def finetuned(tiny_finetuning):
+    """The tiny fine-tuning run's checkpoint."""
+    from afterslip import checkpoints as ck
+
+    return ck.latest_checkpoint(tiny_finetuning / "checkpoints")
+
+
+def test_the_fine_tuned_network_acts_exactly_like_upstreams_evaluation(
+    finetune_cfg, finetuned, tmp_path
+):
+    """Same sampled states and initial noise, tiny fine-tuned checkpoint: equal actions."""
+    import hydra.utils
+
+    from afterslip.evaluation import policies
+    from afterslip.upstream.pretrain import load_config
+
+    cfg = finetune_cfg(tmp_path)
+    state = torch.load(finetuned, map_location="cpu", weights_only=True)
+
+    # The evaluator's network, loaded strictly with the fine-tuned weights.
+    evaluator_cfg = load_config(nominal.CONFIG, ["device=cpu"])
+    reflow = hydra.utils.instantiate(evaluator_cfg.model)
+    weights, label = policies.network_weights(state)
+    assert label == "actor_ft.policy"
+    reflow.load_state_dict(weights, strict=True)
+    policies.check_network_config(
+        state, OmegaConf.to_container(evaluator_cfg.model.network, resolve=True)
+    )
+
+    # Upstream's fine-tuned agent in evaluation mode, on the same states and initial noise.
+    agent_model = hydra.utils.instantiate(cfg.model)
+    agent_model.load_state_dict(state["model"])
+    agent_model.eval()
+    cond = {"state": torch.randn(5, 1, 23, generator=torch.Generator().manual_seed(0))}
+    with torch.no_grad():
+        torch.manual_seed(1)  # upstream draws the initial noise from the global generator
+        upstream = agent_model.get_actions(cond, eval_mode=True, ret_logprob=False)
+        torch.manual_seed(1)
+        z = torch.randn(5, 4, 7)
+        ours = reflow.sample(cond, inference_steps=1, clip_intermediate_actions=True, z=z)
+    assert torch.equal(ours.trajectories, upstream)
+
+
+def test_a_pretraining_checkpoint_still_gives_its_ema_weights(tiny_run):
+    from afterslip.evaluation import policies
+
+    state = torch.load(tiny_run / "checkpoint" / "last.pt", map_location="cpu", weights_only=True)
+    weights, label = policies.network_weights(state)
+    assert label == "ema" and weights is state["ema"]
+
+
+# --- Policy: either kind of checkpoint (milestone 1.7) ----------------------------------
+
+
+def test_the_policy_loads_a_fine_tuning_checkpoint(finetuned):
+    state = torch.load(finetuned, map_location="cpu", weights_only=True)
+    policy = nominal.Policy(finetuned, device="cpu")
+    assert (policy.kind, policy.weights) == ("finetuning", "actor_ft.policy")
+    assert policy.progress == {
+        "completed_iterations": 3,
+        "env_steps": 120,
+        "final": True,
+        "base_policy_sha256": state["compatibility"]["base_policy_sha256"],
+    }
+    expected = nominal.sha256(policy.cfg.normalization_path)
+    assert policy.normalization_sha256 == policy.recorded_normalization_sha256 == expected
+    for key, value in policy.model.state_dict().items():
+        assert torch.equal(value, state["model"]["actor_ft.policy." + key[len("network.") :]])
+
+
+def test_the_policy_still_loads_a_pretraining_checkpoint(policy, tiny_run):
+    state = torch.load(tiny_run / "checkpoint" / "last.pt", map_location="cpu", weights_only=True)
+    assert (policy.kind, policy.weights) == ("pretraining", "ema")
+    assert policy.progress == {"epoch": state["epoch"]}
+    assert policy.recorded_normalization_sha256 is None
+    for key, value in policy.model.state_dict().items():
+        assert torch.equal(value, state["ema"][key])
+
+
+def _other_normalization(state):
+    state["compatibility"]["normalization_sha256"] = "0" * 64
+
+
+def _other_activation(state):
+    # No weights change: a strict load alone would accept this checkpoint.
+    state["compatibility"]["model"]["policy"]["activation_type"] = "Tanh"
+
+
+def _other_format(state):
+    state["format"] = 2
+
+
+def _upstream_layout(state):
+    for key in list(state):
+        if key != "model":
+            del state[key]
+    state["itr"] = 2
+
+
+@pytest.mark.parametrize(
+    "change, message",
+    [
+        (_other_normalization, "normalization file has sha256"),
+        (_other_activation, "activation_type"),
+        (_other_format, "format 2"),
+        (_upstream_layout, "unknown checkpoint layout"),
+    ],
+)
+def test_the_policy_refuses_what_it_cannot_evaluate_faithfully(
+    finetuned, tmp_path, change, message
+):
+    state = torch.load(finetuned, map_location="cpu", weights_only=True)
+    change(state)
+    path = tmp_path / "changed.pt"
+    torch.save(state, path)
+    with pytest.raises(ValueError, match=message):
+        nominal.Policy(path, device="cpu")
+
+
+# --- the --checkpoint command (milestone 1.7) -------------------------------------------
+
+
+def test_a_fine_tuning_run_is_evaluated_from_its_latest_checkpoint(
+    tiny_finetuning, finetuned, tmp_path
+):
+    out = tmp_path / "eval"
+    nominal.main(["--checkpoint", str(tiny_finetuning), "--episodes", "2", "--out", str(out)])
+    lines = [json.loads(line) for line in (out / "episodes.jsonl").read_text().splitlines()]
+    assert [e["seed"] for e in lines] == [0, 1]  # fixture seeds, never validation seeds
+    assert all(e["policy_hash"] == nominal.sha256(finetuned) for e in lines)
+    summary = json.loads((out / "summary.json").read_text())
+    result = summary["result"]
+    assert summary["status"] == "complete"
+    assert result["checkpoint"] == str(finetuned)
+    assert result["finetuning_run"] == str(tiny_finetuning)
+    assert (result["checkpoint_kind"], result["weights"]) == ("finetuning", "actor_ft.policy")
+    assert result["training_progress"]["env_steps"] == 120
+    assert result["normalization_sha256"] == result["normalization_expected_sha256"]
+    assert result["protocol_run"] is False and result["passed"] is None
+    assert result["pass_threshold"] is None  # no threshold for fine-tuned checkpoints
+    assert result["episodes_completed"] == 2 and len(result["wilson_95"]) == 2
+    manifest = json.loads((out / "manifest.json").read_text())
+    assert manifest["inputs"]["policy"]["sha256"] == nominal.sha256(finetuned)
+
+
+def test_a_copied_checkpoint_is_evaluated_without_claiming_a_run(finetuned, tmp_path):
+    copy = tmp_path / "elsewhere" / "policy.pt"
+    copy.parent.mkdir()
+    shutil.copy(finetuned, copy)
+    result = nominal.evaluate_checkpoint(copy, tmp_path / "eval", episodes=1)
+    assert result["finetuning_run"] is None
+    assert result["finetuning_run_check"].startswith("unknown:")
+    assert result["checkpoint"] == str(copy)
+    assert result["checkpoint_sha256"] == nominal.sha256(finetuned)
+
+
+def test_a_fine_tuned_protocol_run_uses_the_validation_seeds_without_a_verdict(
+    finetuned, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(nominal, "SEEDS", nominal.SEEDS[:1])  # the first validation seed only
+    result = nominal.evaluate_checkpoint(finetuned, tmp_path / "eval")
+    assert result["protocol_run"] is True and result["seeds"] == [100000, 100000]
+    assert result["passed"] is None and result["pass_threshold"] is None
+    lines = (tmp_path / "eval" / "episodes.jsonl").read_text().splitlines()
+    assert json.loads(lines[0])["suite"] == "m0-validation"
+
+
+def test_a_refused_checkpoint_leaves_no_run_folder(finetuned, tmp_path):
+    state = torch.load(finetuned, map_location="cpu", weights_only=True)
+    _other_normalization(state)
+    changed = tmp_path / "changed.pt"
+    torch.save(state, changed)
+    out = tmp_path / "eval"
+    with pytest.raises(ValueError, match="normalization file has sha256"):
+        nominal.main(["--checkpoint", str(changed), "--episodes", "1", "--out", str(out)])
+    assert not out.exists()
+
+
+def test_a_pretraining_checkpoint_is_evaluated_through_its_run(tiny_run, tmp_path):
+    out = tmp_path / "eval"
+    last = tiny_run / "checkpoint" / "last.pt"
+    nominal.main(["--checkpoint", str(last), "--episodes", "1", "--out", str(out)])
+    config = json.loads((out / "manifest.json").read_text())["config"]
+    assert config["pretraining_run"] == str(tiny_run)
+    assert config["pretraining_run_chosen_by"] == "given (--checkpoint)"
+    assert (config["checkpoint_kind"], config["weights"]) == ("pretraining", "ema")
+
+
+def test_run_and_checkpoint_together_are_refused(tiny_run, finetuned):
+    with pytest.raises(SystemExit):
+        nominal.main(["--run", str(tiny_run), "--checkpoint", str(finetuned), "--episodes", "1"])
