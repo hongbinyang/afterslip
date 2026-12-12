@@ -78,3 +78,22 @@ def tiny_finetuning(tiny_run, tmp_path_factory):
     base = {"checkpoint_sha256": sha256(tiny_run / "checkpoint" / "last.pt")}
     finetune.run(cfg, out, base)
     return out
+
+
+@pytest.fixture(scope="session")
+def tiny_lineage(tiny_run, tmp_path_factory):
+    """Two tiny fine-tuning runs forming one line of training, for learning curves (1.4).
+
+    A writes a checkpoint after each of its 3 iterations (40, 80 and 120 env steps). B resumes
+    from A's 40-step checkpoint and trains to the same planned total, so B's curve is A's 40
+    then B's 80 and 120; A's 80 and 120 are an abandoned branch. Returns (a, b).
+    """
+    root = tmp_path_factory.mktemp("tiny-lineage")
+    base = {"checkpoint_sha256": sha256(tiny_run / "checkpoint" / "last.pt")}
+    interval = "train.checkpoint_every_env_steps=40"
+    a, b = root / "a", root / "b"
+    finetune.run(load_config(finetune.CONFIG, _finetune_overrides(tiny_run, a, interval)), a, base)
+    source = a / "checkpoints" / "step_000000040.pt"
+    cfg = load_config(finetune.CONFIG, _finetune_overrides(tiny_run, b, interval))
+    finetune.run(cfg, b, base, resume=source)
+    return a, b

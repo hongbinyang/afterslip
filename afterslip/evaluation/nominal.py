@@ -62,6 +62,29 @@ DEFAULT_OUT = REPO_ROOT / "outputs" / "eval" / "can-nominal"
 Z_95 = 1.959963984540054
 
 
+def seed_set_of(seeds: tuple[int, ...]) -> str:
+    """ "validation" or "fixture": the seed range all of `seeds` belong to; ValueError otherwise.
+
+    Learning curves (milestone 1.4) evaluate the first n validation seeds; tests use fixture
+    seeds. Anything else (final-test or training seeds, a mix of ranges, none) is refused.
+    """
+    for name, pool in (("validation", seed_ranges.M0_VALIDATION), ("fixture", seed_ranges.FIXTURE)):
+        if seeds and all(seed in pool for seed in seeds):
+            return name
+    raise ValueError(f"seeds {list(seeds)[:3]}... are neither all validation nor all fixture seeds")
+
+
+def episode_seeds(episodes: int | None, seeds: tuple[int, ...] | None) -> tuple[int, ...]:
+    """The seeds to evaluate: the protocol's (neither given), the first `episodes` fixture seeds
+    (a trial), or `seeds` as given (validation or fixture only; milestone 1.4)."""
+    if seeds is None:
+        return SEEDS if episodes is None else TRIAL_SEEDS[:episodes]
+    if episodes is not None:
+        raise ValueError("give episodes or seeds, not both")
+    seed_set_of(seeds)
+    return tuple(seeds)
+
+
 def wilson_interval(successes: int, n: int, z: float = Z_95) -> tuple[float, float]:
     """Two-sided Wilson score interval for a binomial proportion."""
     if n == 0:
@@ -395,6 +418,7 @@ def common_settings(policy: Policy, seeds: tuple[int, ...], is_protocol: bool) -
         "protocol_run": is_protocol,
         "inference_steps": INFERENCE_STEPS,
         "actions_per_chunk": policy.horizon_steps,
+        "seed_set": seed_set_of(seeds),
         "seeds": [seeds[0], seeds[-1]],
         "episodes_planned": len(seeds),
         "policy_seed_offset": POLICY_SEED_OFFSET,
@@ -409,10 +433,15 @@ def evaluate(
     normalization_sha256: str | None = None,
     run_chosen_by: str = "given",
     expected_checkpoint: str | None = None,
+    seeds: tuple[int, ...] | None = None,
 ):
-    """Evaluate a pretraining run's final checkpoint by the M0 protocol (with its verdict)."""
-    seeds = SEEDS if episodes is None else TRIAL_SEEDS[:episodes]
-    is_protocol = episodes is None
+    """Evaluate a pretraining run's final checkpoint by the M0 protocol (with its verdict).
+
+    `seeds` (milestone 1.4) replaces the protocol's seeds, for example the first 50 validation
+    seeds of a learning curve; only the protocol's full seed list gets a verdict.
+    """
+    seeds = episode_seeds(episodes, seeds)
+    is_protocol = seeds == SEEDS
     checkpoint = Path(run_dir) / "checkpoint" / "last.pt"
     policy = Policy(checkpoint, device=device)
     policy_hash = sha256(checkpoint)
@@ -477,8 +506,9 @@ def evaluate_checkpoint(
     episodes: int | None = None,
     device: str = "cpu",
     normalization_sha256: str | None = None,
+    seeds: tuple[int, ...] | None = None,
 ):
-    """Evaluate one checkpoint file (--checkpoint) on the protocol's seeds.
+    """Evaluate one checkpoint file (--checkpoint) on the protocol's seeds, or on `seeds`.
 
     A fine-tuning checkpoint is reported without a pass/fail verdict (decided 2026-12-09):
     success rate and Wilson interval, with pi_0's M0 result (reports/M0.md, same seeds) as
@@ -496,13 +526,19 @@ def evaluate_checkpoint(
             )
         run_dir = checkpoint.parent.parent
         return evaluate(
-            run_dir, out_dir, episodes, device, normalization_sha256, "given (--checkpoint)"
+            run_dir,
+            out_dir,
+            episodes,
+            device,
+            normalization_sha256,
+            "given (--checkpoint)",
+            seeds=seeds,
         )
-    seeds = SEEDS if episodes is None else TRIAL_SEEDS[:episodes]
+    seeds = episode_seeds(episodes, seeds)
     policy_hash = sha256(checkpoint)
     settings = {
         **finetuned_settings(policy, checkpoint, policy_hash),
-        **common_settings(policy, seeds, episodes is None),
+        **common_settings(policy, seeds, seeds == SEEDS),
     }
     return run_episodes(policy, checkpoint, policy_hash, seeds, settings, out_dir, device, False)
 
@@ -527,7 +563,7 @@ def run_episodes(
         out_dir, kind="evaluation", config=settings, device=device, inputs=inputs
     ) as record:
         task = RobosuiteCanTask(CanTaskConfig())
-        suite = "m0-validation" if is_protocol else "trial"
+        suite = "m0-validation" if settings["seed_set"] == "validation" else "trial"
         commit = code_revision()["commit"]
         results = []
         with open(out_dir / "episodes.jsonl", "x") as log:

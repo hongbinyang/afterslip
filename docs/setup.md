@@ -188,6 +188,7 @@ On headless Linux, set the renderer before running tests: `export MUJOCO_GL=osme
 | Environment broken or modified by hand | `conda deactivate`, `make remove-env`, `make setup` |
 | Check what platform and lock apply | `make platform` |
 | Pretrain or evaluate the Can policy | `make pretrain-can DEVICE=mps`, `make eval-can RUN=<pretraining run folder>`, `make eval-can CHECKPOINT=<checkpoint or fine-tuning run folder>`; see [run-cards.md](run-cards.md) and [design.md](design.md) §7.1 |
+| Learning curve of a fine-tuning run | `make curve-can RUN=<latest run of the line>` (`OUT=<curve folder>` continues one; `TRIAL=1` uses fixture seeds); see [design.md](design.md) §7.2 |
 | Prepare the Can demonstrations for pretraining (0.2b) | `make data-can` (downloads 47 MB once to `outputs/`, checks its sha256, regenerates the observations) |
 
 ### 6.4 Safety behaviour

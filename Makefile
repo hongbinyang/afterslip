@@ -62,7 +62,7 @@ REINFLOW := third_party/ReinFlow
 UV_COMPILE := uv pip compile requirements.in --override requirements-overrides.txt \
               --python-version $(PYTHON_VERSION) --generate-hashes --quiet
 
-.PHONY: help platform check-platform check-tools check-submodules lock env sync install setup ffmpeg data-can pretrain-can select-policy eval-can smoke-policy finetune-pilot test smoke format lint typecheck remove-env
+.PHONY: help platform check-platform check-tools check-submodules lock env sync install setup ffmpeg data-can pretrain-can select-policy eval-can curve-can smoke-policy finetune-pilot test smoke format lint typecheck remove-env
 
 help:  ## List the available targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -199,6 +199,12 @@ select-policy:  ## Record which pretrained Can policy eval-can evaluates (RUN= i
 
 eval-can:  ## Evaluate the selected policy by the M0 protocol (RUN= another run, CHECKPOINT= a file or fine-tuning run, EPISODES=n trial)
 	"$(ENV_PYTHON)" -m afterslip.evaluation.nominal $(if $(RUN),--run "$(RUN)") $(if $(CHECKPOINT),--checkpoint "$(CHECKPOINT)") $(if $(EPISODES),--episodes $(EPISODES)) $(if $(NORM_SHA),--normalization-sha256 $(NORM_SHA))
+
+OUT ?=
+FINAL_EPISODES ?=
+TRIAL ?=
+curve-can:  ## Learning curve of a fine-tuning run and its resumes (RUN= latest run; OUT= continue a curve; EPISODES=, FINAL_EPISODES=, TRIAL=1)
+	"$(ENV_PYTHON)" -m afterslip.evaluation.curve --run "$(RUN)" $(if $(OUT),--out "$(OUT)") $(if $(EPISODES),--episodes $(EPISODES)) $(if $(FINAL_EPISODES),--final-episodes $(FINAL_EPISODES)) $(if $(TRIAL),--trial)
 
 finetune-pilot:  ## Fine-tuning compute pilot from the selected policy (0.7): a few iterations per configuration
 	"$(ENV_PYTHON)" scripts/compute/finetune_pilot.py

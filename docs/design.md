@@ -224,7 +224,54 @@ A fine-tuning checkpoint's `model` is the whole PPO agent: `actor_ft.policy` (th
 
 **Which run a fine-tuning checkpoint came from.** A checkpoint file does not name its run, and `--checkpoint` accepts a file anywhere, for example a copied or renamed one. So `finetuning_run` names a run only when one can be inferred: the file is where fine-tuning writes it (`<run>/checkpoints/step_*.pt` or `final_step_*.pt`) and that run's `manifest.json` records the same base policy and normalization file (sha256) as the checkpoint's own compatibility record. `finetuning_run_check` then begins "inferred, not verified"; otherwise `finetuning_run` is `null` and the check says why ("unknown: …"). The checkpoint's path and sha256 always identify what was evaluated. The run is an inferred candidate, never a verified source: two runs can share both input hashes, so a file placed into another run's `checkpoints/` folder cannot be told apart. Verifying it would need the checkpoint to name its run, a change to the checkpoint format (§8.1), and is not part of 1.7.
 
-**Not covered:** evaluating upstream's own fine-tuning checkpoints or other architectures; periodic evaluation during training and learning curves (1.4); a statistical comparison between π₀ and a fine-tuned policy.
+**Not covered:** evaluating upstream's own fine-tuning checkpoints or other architectures; learning curves (§7.2); a statistical comparison between π₀ and a fine-tuned policy.
+
+### 7.2 Learning curves (milestone 1.4, FR-TRK-04 nominal)
+
+A learning curve is the nominal validation success rate of the checkpoints a fine-tuning run saved, against the env steps each was trained for, with π₀ as the step-0 reference. **Decided 2026-12-11 by the project lead** (proposal reviewed by the product manager):
+
+- **After training, from the saved checkpoints.** Each point is evaluated from its checkpoint file by the evaluator of §7.1, after training or on another machine, never inside the training loop. An evaluation iteration inside training adds no env steps and breaks the counter invariant of §8.1, which is why fine-tuning refuses `val_freq`; upstream's in-training evaluation also draws its noise and scenes differently. Evaluating on the same CPU while training would also slow the training and distort its recorded timings, the basis of the compute projection (1.11).
+- **Episodes per point (provisional, recorded with every curve).** 50 validation episodes at each intermediate point and 200 at the final point, configurable. A point's 95% Wilson interval at n = 50 spans about 0.79–0.96 around a 90% success rate (n = 200: 0.85–0.93), so a plateau is not declared from an apparent small change; an unclear point can be evaluated again with more episodes at no training cost.
+- **One curve per line of training.** A curve follows resumes back from the run named (§7.2.1), so an interrupted run and its continuations make one curve.
+- **Scope.** Nominal curves only in M1; FR-TRK-04's disturbed curves follow once the disturbance suite exists (M2/M3).
+
+**Seeds.** A point uses a **seed set**: `validation`, the first n seeds of 100000–100199, or `fixture`, for tests only, recorded and plotted as a trial. One curve never mixes the two; final-test seeds are never used. The sets are nested: intermediate points use seeds 100000–100049, and the final point uses those 50 plus 150 more (100050–100199). Common seeds make the points more comparable, since they start from the same scenes; they do not make the trajectories identical (the policies act differently from the first step), nor do they prove that a difference between points comes from the policy alone: chance remains. Each point's 95% Wilson interval describes the uncertainty of that point's success rate only; it is not an interval for the difference between two points, which would need its own paired analysis.
+
+#### 7.2.1 Which checkpoints make one curve (`afterslip.evaluation.curve.lineage`)
+
+The command is given the latest run of a line, the tip. A resumed run's manifest records its source checkpoint (`inputs.resume_checkpoint`: absolute path and sha256; §8.1). When that file is at `<parent>/checkpoints/<checkpoint name>` and `<parent>` holds a run record, `<parent>` is taken as the candidate run it came from; the walk repeats until a run is new (`config.resume` null). The walk goes only from a run to its source, so it yields one unbranched line. The parent is inferred from the file's location, as in §7.1, not proven: the checks below (the recorded sha256, and equal compatibility records) detect the mismatches they name, and nothing more; they cannot exclude a file placed into another run's folder with the same settings and inputs, and how often an inferred parent could be wrong has not been measured.
+
+| case | result |
+|---|---|
+| a source checkpoint missing, or its sha256 differing from the one recorded | the whole curve is refused before anything is evaluated or written, naming the link |
+| checkpoints of a parent run after the step its child resumed from | `abandoned`: listed in the curve's record, never plotted |
+| a source outside any run's `checkpoints/` folder (copied or renamed) | the line starts at that file, with `start` "unknown: …": its earlier history is unknown |
+| a compatibility record (§8.1) differing from the last point's | refused, naming every difference |
+| a checkpoint whose recorded env steps differ from its file name's (renamed or copied over), in any run on the walk, abandoned ones and resume sources included | refused, naming the file: the name places the point and decides the cut |
+| two points with equal env steps, a loop, no checkpoint at all, a folder that is not a fine-tuning run | refused |
+
+Partial `….pt.tmp` files are never points. π₀ is the base policy every point records (`compatibility.base_policy_sha256`); its file is the tip's `inputs.base_policy`, and its sha256 must equal that record.
+
+#### 7.2.2 Evaluating the points, the figure and the command (`build_curve`, `plot_curve`, `main`)
+
+The evaluator takes the seeds to use (`nominal.evaluate`, `evaluate_checkpoint`: `seeds=`); a seed list must be all validation or all fixture seeds (`seed_set_of`), every record names its `seed_set`, and only the protocol's full list of 200 is a protocol run (π₀'s verdict needs all of them).
+
+`build_curve` checks everything first (the lineage, π₀ against it, the seed set and counts), so a refusal writes nothing; then it evaluates π₀, through its pretraining run with M0's provenance checks (`expected_checkpoint` = the lineage's base policy hash), and every point of the line, each into its own folder:
+
+```
+<curve>/curve.json                      lineage (runs, start, abandoned), π₀, settings, "complete"
+<curve>/curve.jsonl                     one row per point: π₀ first, then by env steps
+<curve>/points/base_policy/attempt-1/   an evaluation run record (§8): manifest, episodes, summary
+<curve>/points/step_000120000/attempt-1/
+<curve>/points/step_000120000/attempt-2/   a new attempt: the earlier one is never touched
+```
+
+- **Reuse only on an identical protocol.** A completed attempt is reused only if the fingerprint of its recorded protocol equals the planned one: the sha256 of canonical JSON (sorted keys, fixed separators) holding the checkpoint and normalization sha256, the seed set, first and last seed and count, inference steps, policy seed offset, device, the code and ReinFlow commits and the modified flag, and the library versions the run record lists (Python, torch, NumPy, MuJoCo, robosuite, robomimic). Settings that are constants in the code (horizon, task and environment configuration) are fixed by the commit, and the network by the checkpoint's hash. Also required: `status: complete`; a summary result with every field a row reads (episodes completed as planned, checkpoint sha256 and seed set as planned, successes), whose rate and Wilson interval are those the evaluator computes from the counts (finite numbers, interval rounded as the evaluator rounds it); exactly as many episode records as planned, each readable, with the planned seeds in the planned order, the planned checkpoint's hash, a boolean success and no error, adding up to the summary's successes; and code that was not modified, neither then nor now (`modified` must be `false`; unknown counts as modified). Anything else is evaluated again, into the next attempt folder (one above the highest number so far); a damaged or incomplete record (unreadable JSON, missing entries) is not reused and does not stop the build, and is kept as it is. These are consistency checks: they find damaged, cut-short and contradictory records, not a record rewritten consistently by hand (the point folders are evidence kept for inspection, not signed); episode fields other than those named are not checked.
+- **Outcomes per point.** Reused; evaluated (`complete`); `refused`: the evaluator refused the checkpoint before its run folder existed, recorded with the reason, and the curve goes on; `failed`: an episode error stopped the run (protocol step 4), and the curve goes on. An interruption (Ctrl-C) stops the command: the run records itself as interrupted, `curve.jsonl` is not rewritten, and the next build evaluates that point again into a new attempt. `curve.json`'s `complete` is false unless every row is complete.
+- **`curve.jsonl`** rows (`label`, `env_steps`, `checkpoint`, `checkpoint_sha256`, `folder`, `status`, `seed_set`, `episodes`, `successes`, `success_rate`, `wilson_95`, `reused`; `reason` when refused) are read back from each point's `summary.json`, never taken from memory, and the file is rebuilt at the end of every build (temporary file, then rename): it is an index, and the point folders are the evidence.
+- **The figure** (`curve.png`) is drawn from `curve.json` and `curve.jsonl` only: success rate against env steps from 0, each checkpoint with its Wilson interval and episode count, π₀'s rate as a dashed level with its interval as a band, rows without a result named rather than plotted, and a trial (fixture seeds) labelled as one. What it shows is decided in a pure function (`plot_data`, tested value by value) and only drawn by `plot_curve`. Error bars are the distances to the interval's ends (`rate − low`, `high − rate`): a Wilson interval is not symmetric. M0's 200-episode result is context for the report, not part of the figure, since it is not in the curve's record.
+
+Command: `python -m afterslip.evaluation.curve --run <latest run> [--out <curve folder>] [--episodes 50] [--final-episodes 200] [--trial] [--device cpu]`, or `make curve-can RUN=… [OUT=…] [EPISODES=…] [FINAL_EPISODES=…] [TRIAL=1]`; a new curve goes under `outputs/eval/can-curve/<YYYY-MM-DD_HH-MM-SS>/`, and `--out <curve folder>` continues an earlier one. `--trial` uses fixture seeds; no other seed set can be named.
 
 ## 8. Run manifest and outputs (FR-TRK-01, -02)
 
@@ -381,6 +428,7 @@ D1 is proposed as the first hands-on implementation task. A code skeleton (inter
 | FR-ART-03, FR-DIS-10, FR-POL-04 | §6 |
 | FR-EVAL-04 (subset) | §7 |
 | FR-EVAL-07 | §7.1 |
+| FR-TRK-04 (nominal) | §7.2 |
 | FR-TRK-01, -02 | §8 |
 | FR-RL-06 | §8.1 |
 | NFR-COD-01, NFR-PORT-03 | §9 |
