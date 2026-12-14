@@ -62,7 +62,7 @@ REINFLOW := third_party/ReinFlow
 UV_COMPILE := uv pip compile requirements.in --override requirements-overrides.txt \
               --python-version $(PYTHON_VERSION) --generate-hashes --quiet
 
-.PHONY: help platform check-platform check-tools check-submodules lock env sync install setup ffmpeg data-can pretrain-can select-policy eval-can curve-can smoke-policy finetune-pilot test smoke format lint typecheck remove-env
+.PHONY: help platform check-platform check-tools check-submodules lock env sync install setup ffmpeg data-can pretrain-can select-policy eval-can curve-can divergence-states-can divergence-can smoke-policy finetune-pilot test smoke format lint typecheck remove-env
 
 help:  ## List the available targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -205,6 +205,15 @@ FINAL_EPISODES ?=
 TRIAL ?=
 curve-can:  ## Learning curve of a fine-tuning run and its resumes (RUN= latest run; OUT= continue a curve; EPISODES=, FINAL_EPISODES=, TRIAL=1)
 	"$(ENV_PYTHON)" -m afterslip.evaluation.curve --run "$(RUN)" $(if $(OUT),--out "$(OUT)") $(if $(EPISODES),--episodes $(EPISODES)) $(if $(FINAL_EPISODES),--final-episodes $(FINAL_EPISODES)) $(if $(TRIAL),--trial)
+
+STATES ?=
+DRAWS ?=
+NOISE_SEED ?=
+divergence-states-can:  ## Freeze pi_0's validation states for action divergence (CHECKPOINT= another pi_0; EPISODES=)
+	"$(ENV_PYTHON)" -m afterslip.evaluation.divergence states $(if $(CHECKPOINT),--checkpoint "$(CHECKPOINT)") $(if $(EPISODES),--episodes $(EPISODES))
+
+divergence-can:  ## Action divergence of CHECKPOINT= (a file or fine-tuning run) from pi_0 on STATES= (DRAWS=, NOISE_SEED=)
+	"$(ENV_PYTHON)" -m afterslip.evaluation.divergence measure --checkpoint "$(CHECKPOINT)" --states "$(STATES)" $(if $(DRAWS),--draws $(DRAWS)) $(if $(NOISE_SEED),--noise-seed $(NOISE_SEED))
 
 finetune-pilot:  ## Fine-tuning compute pilot from the selected policy (0.7): a few iterations per configuration
 	"$(ENV_PYTHON)" scripts/compute/finetune_pilot.py

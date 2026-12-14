@@ -148,20 +148,34 @@ class Policy:
         """Actions (horizon_steps, action_dim) in environment units for one observation."""
         import torch
 
-        state = observation_vector(raw_obs)
-        # Same mapping as upstream's robomimic_lowdim wrapper; observations are not clipped.
-        state = 2 * ((state - self.obs_min) / (self.obs_max - self.obs_min + 1e-6) - 0.5)
-        cond = {"state": torch.as_tensor(state, dtype=torch.float32).reshape(1, 1, -1)}
         z = torch.randn((1, self.horizon_steps, self.action_dim), generator=generator)
+        action = self.normalized_chunks(observation_vector(raw_obs)[None], z)[0]
+        return (action + 1) / 2 * (self.act_max - self.act_min) + self.act_min
+
+    def normalized_chunks(self, states: np.ndarray, z) -> np.ndarray:
+        """Action chunks in the network's normalized space [-1, 1], one per state and noise.
+
+        states: (B, obs_dim) observation vectors in environment units (observation_vector);
+        z: a torch tensor (B, horizon_steps, action_dim) of standard normal noise. Returns
+        (B, horizon_steps, action_dim); z itself is left unchanged. The same z for two policies
+        pairs their samples (design 7.3); `chunk` is this with B = 1 and fresh noise, then
+        environment units.
+        """
+        import torch
+
+        # Same mapping as upstream's robomimic_lowdim wrapper; observations are not clipped.
+        states = 2 * ((states - self.obs_min) / (self.obs_max - self.obs_min + 1e-6) - 0.5)
+        cond = {"state": torch.as_tensor(states, dtype=torch.float32).reshape(len(states), 1, -1)}
         with torch.no_grad():
             sample = self.model.sample(
                 {k: v.to(self.device) for k, v in cond.items()},
                 inference_steps=INFERENCE_STEPS,
                 clip_intermediate_actions=True,
-                z=z.to(self.device),
+                # A copy: upstream's sample adds to z in place (x_hat = z; x_hat += ...), and
+                # paired noise is reused for the second policy.
+                z=z.clone().to(self.device),
             )
-        action = sample.trajectories[0].cpu().numpy().clip(-1, 1)
-        return (action + 1) / 2 * (self.act_max - self.act_min) + self.act_min
+        return sample.trajectories.cpu().numpy().clip(-1, 1)
 
 
 class EpisodeError(RuntimeError):

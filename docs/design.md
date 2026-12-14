@@ -273,6 +273,67 @@ The evaluator takes the seeds to use (`nominal.evaluate`, `evaluate_checkpoint`:
 
 Command: `python -m afterslip.evaluation.curve --run <latest run> [--out <curve folder>] [--episodes 50] [--final-episodes 200] [--trial] [--device cpu]`, or `make curve-can RUN=… [OUT=…] [EPISODES=…] [FINAL_EPISODES=…] [TRIAL=1]`; a new curve goes under `outputs/eval/can-curve/<YYYY-MM-DD_HH-MM-SS>/`, and `--out <curve folder>` continues an earlier one. `--trial` uses fixture seeds; no other seed set can be named.
 
+### 7.3 Action divergence from π₀ (milestone 1.8, FR-EVAL-05)
+
+**Question.** How much has fine-tuning changed the actions the policy chooses, in the situations π₀ itself meets in nominal conditions? A secondary metric (requirements §7.2), read next to ΔS_nom: a larger divergence alone says nothing about whether the policy improved, only how far it moved.
+
+**Why it needs a definition.** Both policies are stochastic flow policies: for one observation the network turns a noise sample `z` (4 actions × 7 dimensions) into an action chunk in one inference step (§7.1). An action is therefore a distribution, with no tractable likelihood, so a KL divergence is not available. The metric compares the two policies **on the same noise**.
+
+**Decided 2026-12-14 by the project lead** (proposal and options reviewed with the product manager for theory support, precedent and effort; N and K provisional, recorded with every result):
+
+- **States: frozen from π₀'s own validation rollouts.** π₀ is rolled out on the first N validation seeds (N = 20: 100000–100019) exactly as the evaluator runs an episode (`nominal.run_episode`: same task, same policy seed per episode), and the observation is recorded at every **chunk boundary**, the moment a new chunk is sampled (env steps 0, 4, 8, …). The set is built once, written to `states.npz` (raw 23-dimensional observation vectors, before normalization, with each state's seed and step) in its own run record, and its sha256 recorded; every checkpoint is compared on that file. Validation seeds only; the fixture seeds for tests only (as §7.2); never test seeds.
+- **Noise: paired.** K = 8 noise samples per state from one fixed generator seed, the **same** `z` given to π₀ and to the checkpoint (common random numbers): identical policies give exactly 0, and the variance is far lower than comparing independent samples.
+- **Units and steps.** Actions in the network's **normalized space [−1, 1]** (after its clip, before conversion to environment units), so position and gripper dimensions are comparable; all 4 **planned** actions of each chunk. Every planned action is executed unless the episode ends in the middle of a chunk; the metric compares what each policy plans at the same state, so the whole chunk counts.
+- **Metric of record: paired MSD.** For state s, draw k, chunk step t and action component j: `δ = a_ckpt(s, z_k)[t, j] − a_π₀(s, z_k)[t, j]`. The **mean squared difference per action component**, `MSD_j = mean over s, k, t of δ²` (7 numbers), and their mean `MSD` (the value of record); `RMS = √MSD` is reported alongside, in normalized action units, for reading. Toy check (T1.8): identical policies give 0; a policy offset by a constant vector c gives `MSD_j = c_j²` exactly. **Theory:** shared noise is one coupling of the two action distributions, and the expected squared distance under any coupling is at least the squared 2-Wasserstein distance, so `W₂² / 28 ≤ E[paired MSD]` per state (the 28 coordinates of a chunk); 8 draws estimate that expectation. The reverse does not hold: a policy that maps z where π₀ maps −z can have the same action distribution and a large MSD.
+- **Exploratory cross-check: energy distance, from the same draws.** Per state, with `X_k = a_ckpt(s, z_k)` and `Y_l = a_π₀(s, z_l)` as 28-vectors, the U-statistic `ED(s) = 2·mean_{k≠l} ‖X_k − Y_l‖ − mean_{k≠l} ‖X_k − X_l‖ − mean_{k≠l} ‖Y_k − Y_l‖`, averaged over states like MSD. Same-draw pairs (k = l) are excluded, so the cross term uses independent noise, and no extra network call is needed; identical policies give exactly 0. It measures change in the action *distribution* (behaviour), which MSD bounds from above but does not equal. Estimates are kept **signed**: with 8 draws per state the estimate is noisy and can be negative even when the distributions differ (a synthetic check gave negative values in 5 of 20 repeats), so a value near zero is **inconclusive**. A large MSD with a small ED means the mapping changed more than the behaviour.
+- **Uncertainty.** A descriptive 95% percentile interval for `MSD` and for `ED` from 1,000 bootstrap replicates that resample **episodes** (all states of a seed together, repeated episodes kept), recomputing the pooled state mean each time from cached per-episode sums and counts: states of one episode are correlated, and resampling them alone would understate the uncertainty (the cluster idea of requirements §7.3). It describes sampling of states and noise for **one** checkpoint, not variation between training seeds (milestone 1.6, requirements §7.3).
+- **Checking K before the comparison protocol is frozen.** On the first full-length fine-tuning checkpoint, two runs with independent noise seeds (two blocks of 8 draws on the same states) are compared; if MSD, ED or their intervals would change a conclusion, K is increased. π₀ against itself cannot test K (it is 0 for any K).
+- **Refusals.** The reference policy must be the state set's own π₀ (sha256 as recorded); the checkpoint must record π₀ as its base policy (`compatibility.base_policy_sha256`); both must use the same normalization file; a state file whose sha256 differs from its record is refused.
+
+#### 7.3.1 Building the state set (`afterslip.evaluation.divergence`)
+
+```
+outputs/eval/can-divergence-states/<YYYY-MM-DD_HH-MM-SS>/
+    manifest.json   the run's settings: checkpoint and normalization sha256, seed set, seeds
+    states.npz      states (n, 23) float64, seeds (n,), steps (n,): in rollout order
+    summary.json    "complete"; n_states, n_episodes, states_sha256, episodes' steps and outcome
+```
+
+`collect_states` rolls one episode and returns its chunk-boundary states; `build_state_set` runs it for each seed inside a run record (§8) and writes `states.npz` (temporary file, then rename); `load_state_set` reads it back and refuses a file whose sha256 differs from the summary. An episode that raises is not recorded as a partial state set: the build fails and its record says so.
+
+The rollout is the evaluator's own, so the set holds the states π₀ meets in nominal validation conditions: any difference (another policy generator seed, another stop rule) would change the distribution without showing it, and a test requires the same length and outcome as `nominal.run_episode` on the same seed. A state is recorded before each chunk is sampled, so an episode of L env steps has ⌈L/4⌉ states; one that succeeds at step 10 has states at 0, 4 and 8, one that times out at step 8 has states at 0 and 4.
+
+#### 7.3.2 The metric
+
+`Policy.normalized_chunks(states, z)` (`nominal.py`) is the network on a batch of observation vectors and a given noise tensor, returning chunks in [−1, 1]; `Policy.chunk` calls it for one observation. Upstream's sampler adds to its noise tensor in place, so it works on a copy: the same noise is given to the second policy.
+
+`divergence(reference, candidate, states, episodes, draws, noise_seed)` takes two such chunk functions, so the same code runs on the real networks and on hand-made toy policies:
+
+- `paired_noise`: one tensor (n, K, 4, 7), fixed by its seed, for both policies;
+- `paired_chunks`: one batched call per policy, each state repeated K times;
+- `state_terms`: per state, the squared paired difference per component (n, 7) and the energy-distance U-statistic (n,), from all K × K distances with the k = l pairs masked out;
+- `episode_bootstrap`: per-episode sums and counts computed once; each replicate draws episodes with replacement and divides the drawn sums by the drawn counts; 2.5th and 97.5th percentiles;
+- the result (`Divergence`): `msd_per_component`, `msd`, `rms`, `msd_interval`, `energy`, `energy_interval`, `n_states`, `n_episodes`, `draws`, plain numbers ready for JSON.
+
+#### 7.3.3 Measuring a checkpoint
+
+```bash
+make divergence-states-can          # once: the selected π₀ (CHECKPOINT= another); EPISODES=
+make divergence-can CHECKPOINT=<checkpoint or fine-tuning run folder> STATES=<state set folder>
+```
+
+```
+outputs/eval/can-divergence/<YYYY-MM-DD_HH-MM-SS>/
+    manifest.json   settings (states, reference, checkpoint and normalization sha256; draws,
+                    noise seed, bootstrap replicates and seed; the checkpoint's progress);
+                    inputs: reference, checkpoint, states.npz, normalization file
+    summary.json    "complete"; the settings and every field of the result
+```
+
+`measure` refuses everything it can before the run folder exists: fewer than 2 draws (the energy distance needs pairs k ≠ l), a changed state set, and the three refusals above (`check_pair`, `PairError`). A refused comparison therefore leaves no folder that could later be mistaken for a measurement. The reference defaults to the π₀ file the state set's own record names and is checked by sha256, not by path, so a moved file is accepted and an overwritten one is not. A run folder given as `CHECKPOINT=` means its latest complete checkpoint, as for `make eval-can`. The recorded `progress` (env steps, iterations) places each checkpoint on its run's training axis.
+
+The K check of §7.3 is two measurements of one checkpoint, the second with `NOISE_SEED=1`. Checkpoints are compared with each other only at the same noise seed and on the same state set.
+
 ## 8. Run manifest and outputs (FR-TRK-01, -02)
 
 Each run directory `outputs/<YYYYMMDD-HHMMSS>-<name>/` contains the resolved config, `manifest.json` (git commit and dirty flag, submodule commit, platform, CPU/GPU, backend, Python and key package versions via `importlib.metadata`, start and end time), logs, episode records and videos. The manifest is written with standard library tools only.
@@ -429,6 +490,7 @@ D1 is proposed as the first hands-on implementation task. A code skeleton (inter
 | FR-EVAL-04 (subset) | §7 |
 | FR-EVAL-07 | §7.1 |
 | FR-TRK-04 (nominal) | §7.2 |
+| FR-EVAL-05 | §7.3 |
 | FR-TRK-01, -02 | §8 |
 | FR-RL-06 | §8.1 |
 | NFR-COD-01, NFR-PORT-03 | §9 |
