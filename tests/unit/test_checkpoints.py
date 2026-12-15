@@ -6,7 +6,7 @@ import pytest
 
 from afterslip import checkpoints as ck
 
-# The fine-tuning config: train.n_steps=300, env.n_envs=10, act_steps=4.
+# An iteration of 300 chunks x 10 environments x 4 actions (the 0.7 pilot's size).
 ITERATION = 12_000
 
 

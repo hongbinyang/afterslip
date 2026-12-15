@@ -1,0 +1,234 @@
+# Provenance of configs/finetune/can_ppo_reflow_mlp_state.yaml (milestone 1.9, FR-RL-01).
+#
+# Every leaf key of the config, unresolved (interpolations such as ${now:...} or
+# ${oc.env:REINFLOW_LOG_DIR} are compared as written, so they are stable placeholders), is
+# listed under `keys`, in one of two forms:
+#   key: <source>                    taken unchanged from that upstream file
+#   key: {value, from, reason}       a local value: the config must hold exactly `value`;
+#                                    `from` names the source it deviates from (its value must
+#                                    differ), or is null for a key no source has
+# Keys of the primary source that the config does not have are listed under `dropped`.
+# Checked by tests/integration/test_finetune_provenance.py; the table for the M1 report:
+#   python -m afterslip.upstream.provenance
+
+sources:
+  can:
+    path: cfg/robomimic/finetune/can/ft_ppo_reflow_mlp_img.yaml
+    commit: e722e151bed767f3ffef47527cf697f2358af55d
+    role: Can ReFlow PPO, the published hyperparameters (image-based)
+  transport:
+    path: cfg/robomimic/finetune/transport/ft_ppo_reflow_mlp.yaml
+    commit: e722e151bed767f3ffef47527cf697f2358af55d
+    role: upstream's only state-based Robomimic ReFlow PPO config (structure)
+primary: can
+
+keys:
+  env_suite: can
+  env_name: can
+  obs_dim:
+    value: 23
+    from: can
+    reason: state observation (eef pos 3, eef quat 4, gripper 2, object 14), as in pretraining; upstream Can is image-based (9-D proprioception)
+  action_dim: can
+  horizon_steps: can
+  act_steps: can
+  cond_steps: can
+  _target_: transport
+  name:
+    value: ${env_name}_ft_reflow_mlp_state_ta${horizon_steps}_td${denoising_steps}_tdf${ft_denoising_steps}
+    from: can
+    reason: run label only; names the state-based variant, the seed is in the run folder name
+  logdir:
+    value: ${oc.env:REINFLOW_LOG_DIR}/robomimic/finetune/${name}/${now:%Y-%m-%d}_${now:%H-%M-%S}_${seed}
+    from: can
+    reason: output location only; the launcher writes into its own run folder
+  base_policy_path:
+    value: null
+    from: can
+    reason: set by the launcher to the selected policy (make select-policy), whose hashes it checks
+  robomimic_env_cfg_path:
+    value: ${oc.env:REINFLOW_DIR}/cfg/robomimic/env_meta/can.json
+    from: can
+    reason: the state-based Can environment (upstream can.json) instead of can-img.json; absolute, independent of the working directory
+  normalization_path:
+    value: ${oc.env:REINFLOW_DATA_DIR}/robomimic/can-state/normalization.npz
+    from: can
+    reason: our normalization file for the 23-D state, from the pretraining data
+  seed:
+    value: 300000
+    from: can
+    reason: the training seed range of docs/seeds.md; the seed runner sets 300000 + 1000k per launch
+  device:
+    value: cpu
+    from: can
+    reason: decided for M1 (local CPU, 2026-12-08); MPS measured 1.5x slower (setup.md 6.6); not a training setting
+  wandb:
+    value: null
+    from: null
+    reason: local logs only, no network logging (FR-TRK-02); upstream's wandb block is dropped
+  skip_initial_eval:
+    value: true
+    from: null
+    reason: upstream's in-training evaluation is not our protocol; curves are evaluated afterwards (1.4)
+  denoising_steps: can
+  ft_denoising_steps: can
+  min_std: can
+  max_std: can
+  env.n_envs:
+    value: 10
+    from: can
+    reason: throughput choice for a 12-core CPU; n_steps is raised so one iteration still collects upstream's 15,000 chunks (decided 2026-12-15)
+  env.name: can
+  env.best_reward_threshold_for_success: can
+  env.max_episode_steps: can
+  env.save_video: can
+  env.wrappers.robomimic_lowdim.normalization_path: transport
+  env.wrappers.robomimic_lowdim.low_dim_keys:
+    value: [robot0_eef_pos, robot0_eef_quat, robot0_gripper_qpos, object]
+    from: transport
+    reason: the one-arm Can task; Transport has two arms
+  env.wrappers.multi_step.n_obs_steps: can
+  env.wrappers.multi_step.n_action_steps: can
+  env.wrappers.multi_step.max_episode_steps: can
+  env.wrappers.multi_step.reset_within_step: can
+  train.n_train_itr: can
+  train.n_critic_warmup_itr: can
+  train.n_steps:
+    value: 1500
+    from: can
+    reason: with 10 environments instead of 50, keeps upstream's 15,000 chunks (60,000 env steps) per iteration (decided 2026-12-15)
+  train.gamma: can
+  train.actor_lr: can
+  train.actor_weight_decay: can
+  train.actor_lr_scheduler.type: can
+  train.actor_lr_scheduler.first_cycle_steps: can
+  train.actor_lr_scheduler.warmup_steps: can
+  train.actor_lr_scheduler.min_lr: can
+  train.critic_lr: can
+  train.critic_weight_decay: can
+  train.critic_lr_scheduler.type: can
+  train.critic_lr_scheduler.first_cycle_steps: can
+  train.critic_lr_scheduler.warmup_steps: can
+  train.critic_lr_scheduler.min_lr: can
+  train.save_model_freq: can
+  train.checkpoint_every_env_steps:
+    value: 600000
+    from: null
+    reason: our checkpointing (1.3), every 10 iterations; not a training setting
+  train.val_freq:
+    value: 1000000
+    from: can
+    reason: never; in-training evaluation is off (skip_initial_eval), curves follow the protocol (1.4)
+  train.render.freq: can
+  train.render.num: can
+  train.reward_scale_running: can
+  train.reward_scale_const: can
+  train.gae_lambda: can
+  train.batch_size:
+    value: 7500
+    from: can
+    reason: upstream Can's image agent steps the optimizers every grad_accumulate 15 minibatches of 500 (train_ppo_flow_img_agent.py:257-276), i.e. on 7,500 samples; the state agent steps on every minibatch, so the minibatch is 7,500 (decided 2026-12-15). It averages one batch where upstream sums 15 losses; Adam is scale-invariant apart from eps
+  train.logprob_batch_size: can
+  train.update_epochs:
+    value: 5
+    from: can
+    reason: with repeat_samples, the state agent repeats each chunk 10 times per epoch (train_ppo_flow_agent.py:368-382), the image agent 5 times (train_ppo_flow_img_agent.py:59, 323-337); 5 epochs give upstream Can's 750,000 samples and 100 optimizer steps per iteration (decided 2026-12-15). Each epoch reshuffles 150,000 instead of 75,000, and the KL early stop is checked every 7,500 samples instead of every 500
+  train.vf_coef: can
+  train.target_kl: can
+  train.lr_schedule: can
+  train.repeat_samples: can
+  train.verbose: can
+  train.clip_intermediate_actions: can
+  train.account_for_initial_stochasticity: can
+  model._target_: can
+  model.device: can
+  model.actor_policy_path: can
+  model.policy._target_: transport
+  model.policy.horizon_steps: can
+  model.policy.action_dim: can
+  model.policy.cond_dim: can
+  model.policy.time_dim: can
+  model.policy.mlp_dims: can
+  model.policy.activation_type: transport
+  model.policy.out_activation_type: transport
+  model.policy.use_layernorm: transport
+  model.policy.residual_style: can
+  model.critic._target_: transport
+  model.critic.cond_dim: can
+  model.critic.mlp_dims: can
+  model.critic.activation_type: can
+  model.critic.residual_style: can
+  model.act_dim: can
+  model.horizon_steps: can
+  model.act_min: can
+  model.act_max: can
+  model.obs_dim: can
+  model.cond_steps: can
+  model.noise_scheduler_type: can
+  model.inference_steps: can
+  model.ft_denoising_steps: can
+  model.randn_clip_value: can
+  model.min_sampling_denoising_std: can
+  model.min_logprob_denoising_std: can
+  model.max_logprob_denoising_std: can
+  model.logprob_min: can
+  model.logprob_max: can
+  model.clip_ploss_coef: can
+  model.clip_ploss_coef_base: can
+  model.clip_ploss_coef_rate: can
+  model.clip_vloss_coef: can
+  model.denoised_clip_value: can
+  model.time_dim_explore: can
+  model.learn_explore_time_embedding: can
+  model.use_time_independent_noise: can
+  model.noise_hidden_dims: can
+  model.logprob_debug_sample: can
+  model.logprob_debug_recalculate: can
+  model.explore_net_activation_type: can
+
+dropped:
+  defaults: Hydra composition list; the launcher loads the file with OmegaConf
+  hydra.run.dir: Hydra output folder; the launcher chooses the run folder
+  img_cond_steps: image observations only
+  shape_meta.obs.rgb.shape: image observations only
+  shape_meta.obs.state.shape: image observations only (the state is obs_dim)
+  shape_meta.action.shape: image observations only (the action is action_dim)
+  env.use_image_obs: image observations only
+  env.wrappers.robomimic_image.normalization_path: image wrapper; replaced by robomimic_lowdim
+  env.wrappers.robomimic_image.low_dim_keys: image wrapper; replaced by robomimic_lowdim
+  env.wrappers.robomimic_image.image_keys: image wrapper; replaced by robomimic_lowdim
+  env.wrappers.robomimic_image.shape_meta: image wrapper; replaced by robomimic_lowdim
+  wandb.entity: no network logging (FR-TRK-02)
+  wandb.project: no network logging (FR-TRK-02)
+  wandb.run: no network logging (FR-TRK-02)
+  wandb.offline_mode: no network logging (FR-TRK-02)
+  train.augment: image augmentation only
+  train.grad_accumulate: read only by the image agent; its effect is reproduced by train.batch_size and train.update_epochs
+  model.policy.backbone._target_: ViT image encoder; the state policy has none
+  model.policy.backbone.obs_shape: ViT image encoder; the state policy has none
+  model.policy.backbone.num_channel: ViT image encoder; the state policy has none
+  model.policy.backbone.img_h: ViT image encoder; the state policy has none
+  model.policy.backbone.img_w: ViT image encoder; the state policy has none
+  model.policy.backbone.cfg.patch_size: ViT image encoder; the state policy has none
+  model.policy.backbone.cfg.depth: ViT image encoder; the state policy has none
+  model.policy.backbone.cfg.embed_dim: ViT image encoder; the state policy has none
+  model.policy.backbone.cfg.num_heads: ViT image encoder; the state policy has none
+  model.policy.backbone.cfg.embed_style: ViT image encoder; the state policy has none
+  model.policy.backbone.cfg.embed_norm: ViT image encoder; the state policy has none
+  model.policy.augment: image augmentation only
+  model.policy.spatial_emb: image features only
+  model.policy.img_cond_steps: image observations only
+  model.critic.spatial_emb: image features only
+  model.critic.augment: image augmentation only
+  model.critic.backbone._target_: ViT image encoder; the state critic has none
+  model.critic.backbone.obs_shape: ViT image encoder; the state critic has none
+  model.critic.backbone.num_channel: ViT image encoder; the state critic has none
+  model.critic.backbone.img_h: ViT image encoder; the state critic has none
+  model.critic.backbone.img_w: ViT image encoder; the state critic has none
+  model.critic.backbone.cfg.patch_size: ViT image encoder; the state critic has none
+  model.critic.backbone.cfg.depth: ViT image encoder; the state critic has none
+  model.critic.backbone.cfg.embed_dim: ViT image encoder; the state critic has none
+  model.critic.backbone.cfg.num_heads: ViT image encoder; the state critic has none
+  model.critic.backbone.cfg.embed_style: ViT image encoder; the state critic has none
+  model.critic.backbone.cfg.embed_norm: ViT image encoder; the state critic has none
+  model.critic.img_cond_steps: image observations only

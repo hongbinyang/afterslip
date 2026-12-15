@@ -103,6 +103,14 @@ Some rows contain both: the Core part and the project-check part are labelled se
 
 **T1.9 groundwork (milestone 1.6):** `table.json` and `table.md` report each launch's seed, runs, outcome and reason, and the counts of launches, completions, failures and open launches, with the shortfall flag; the checks themselves run on E1's launches (1.11).
 
+**Hyperparameter provenance (milestone 1.9, FR-RL-01):** unit tests in `tests/unit/test_provenance.py` on a toy record, and `tests/integration/test_finetune_provenance.py` on the real config, record and submodule (no simulator).
+
+- Flattening to dotted keys with lists and empty mappings as leaves; equality only for equal types, element by element for lists.
+- The check reports, naming the key: a config key without an entry, a stale entry, a source value that differs (also by type only), an unknown source or a source without the key, a local value edited after its reason, a local value equal to its source, a local value without a source that some source has, a missing or blank reason, an upstream key neither used nor dropped, a dropped key still used or not upstream.
+- The real config: no disagreement; both sources pinned at full commits equal to the checked-out submodule; 60,000 env steps per iteration with checkpoints every 10 iterations; batch 7,500 and 5 epochs give the nominal 750,000 samples and 100 optimizer steps of upstream Can.
+- The table: every source with its full commit, one row per config key in config order, local rows with the upstream value and the reason, the dropped keys; the same text every time.
+- Not tested: whether upstream's code reads each key as assumed (the update-size reasoning is from reading the pinned code, design §10); runtime overrides, which the run manifest records (1.2).
+
 **T1.12 as implemented (milestone 1.4):** unit tests in `tests/unit/test_curve_lineage.py` (hand-built run folders), `tests/unit/test_curve_points.py`, `tests/unit/test_curve_plot.py` and `tests/unit/test_nominal_seeds.py`, and integration tests in `tests/integration/test_learning_curve.py` on a tiny lineage (run A with checkpoints at 40, 80 and 120 env steps; run B resumed from A's 40), run by `make test` on CPU with fixture seeds (1 episode per point, 2 at the final point):
 
 - (a) Lineage: the line's checkpoints in env-step order across a resume and a chain of three runs; a parent's later checkpoints listed as abandoned; `.tmp` and other files ignored; a missing or changed source, a renamed checkpoint or resume source (recorded env steps differing from the name), different settings, a folder that is not a fine-tuning run, or no checkpoint refused; a copied source starts the line with an unknown history; a broken lineage writes nothing.
