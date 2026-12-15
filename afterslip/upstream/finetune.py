@@ -404,6 +404,44 @@ def run(
     return result
 
 
+def prepare(
+    out: Path,
+    overrides: list[str],
+    run: Path | None = None,
+    normalization_sha256: str | None = None,
+) -> tuple[DictConfig, dict]:
+    """The config of a fine-tuning run into `out`, and its base-policy record.
+
+    The base policy is `run`'s checkpoint, or the selected policy (make select-policy); its
+    checkpoint and normalization hashes are checked here, before any run folder exists.
+    """
+    run_dir, norm, ckpt, chosen_by = chosen_policy(run, normalization_sha256)
+    checkpoint = Path(run_dir) / "checkpoint" / "last.pt"
+    cfg = load_config(
+        CONFIG,
+        [
+            *overrides,
+            f"base_policy_path={checkpoint.resolve()}",
+            f"logdir={(Path(out) / 'upstream').resolve()}",
+        ],
+    )
+    checkpoint_sha = sha256(checkpoint)
+    actual, expected, source = check_provenance(
+        Path(cfg.normalization_path), checkpoint_sha, Path(run_dir), norm, ckpt, False
+    )
+    base = {
+        "pretraining_run": str(run_dir),
+        "chosen_by": chosen_by,
+        "checkpoint": str(checkpoint),
+        "checkpoint_sha256": checkpoint_sha,
+        "weights": "ema",  # upstream PPOFlow loads the EMA weights of the base policy
+        "normalization_sha256": actual,
+        "normalization_expected_sha256": expected,
+        "normalization_provenance": source,
+    }
+    return cfg, base
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("overrides", nargs="*", help="config key=value overrides")
@@ -424,31 +462,9 @@ def main(argv: list[str] | None = None) -> None:
         resume = checkpoints.latest_checkpoint(resume / "checkpoints")
 
     out = args.out or DEFAULT_OUT / datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-    run_dir, norm, ckpt, chosen_by = chosen_policy(args.run, args.normalization_sha256)
-    checkpoint = Path(run_dir) / "checkpoint" / "last.pt"
-    overrides = [
-        *(PILOT_OVERRIDES if args.pilot else []),
-        *args.overrides,
-        f"base_policy_path={checkpoint.resolve()}",
-        f"logdir={(out / 'upstream').resolve()}",
-    ]
-    cfg = load_config(CONFIG, overrides)
-    checkpoint_sha = sha256(checkpoint)
-    # Checked before any run folder is created.
-    actual, expected, source = check_provenance(
-        Path(cfg.normalization_path), checkpoint_sha, Path(run_dir), norm, ckpt, False
-    )
-    base = {
-        "pretraining_run": str(run_dir),
-        "chosen_by": chosen_by,
-        "checkpoint": str(checkpoint),
-        "checkpoint_sha256": checkpoint_sha,
-        "weights": "ema",  # upstream PPOFlow loads the EMA weights of the base policy
-        "normalization_sha256": actual,
-        "normalization_expected_sha256": expected,
-        "normalization_provenance": source,
-    }
-    print(f"Fine-tuning from {checkpoint} ({chosen_by})", flush=True)
+    overrides = [*(PILOT_OVERRIDES if args.pilot else []), *args.overrides]
+    cfg, base = prepare(out, overrides, args.run, args.normalization_sha256)
+    print(f"Fine-tuning from {base['checkpoint']} ({base['chosen_by']})", flush=True)
     if resume is not None:
         print(f"Resuming from {resume}", flush=True)
     run(cfg, out, base, args.max_minutes, args.pilot, resume)

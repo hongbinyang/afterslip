@@ -398,6 +398,54 @@ What a fine-tuning run records about checkpoints and resume:
 | `manifest.json` | `inputs.resume_checkpoint`: the source checkpoint's path and sha256 (resumed runs only) |
 | `summary.json` | `result.checkpoints`: the files this run wrote; `result.env_steps` counts this run's steps only |
 
+### 8.2 Training-seed studies (milestone 1.6, FR-RL-07)
+
+E1 and every later RL comparison train one fixed configuration once per training seed (FR-EVAL-03: at least five). A **study** is that set of runs: one folder, one configuration, one table of launches. FR-RL-07 applies to every training run: a run that crashes or diverges is kept, and a restart uses a new seed that is reported. Requirements §10 M1 adds E1's own seed policy: five launches; while fewer than five have completed, fresh seeds are added up to eight launches; a shortfall below five completions is raised for review. Decided 2026-12-14 by the project lead, on a joint recommendation of the architect and the product manager, **for M1's E1 study**. The fixed seed list and the cap of eight launches are E1's policy, not a rule for later milestones: those document their own seed policy (T1.6), and requirements §7.3 assumes independent training seeds across compared variants unless a pairing is justified, so a later study does not reuse E1's list by default.
+
+- **Seeds, fixed in advance (D1).** In E1, launch *k* = 0 … 7 uses training seed 300000 + 1000·*k*. A run seeds its environments `seed … seed + n_envs − 1` (docs/seeds.md), so runs of one study never share an environment seed as long as `n_envs` ≤ 1000, which is checked before anything is written. Since the list is fixed, a failed seed's slot is taken for good: it can never be quietly replaced.
+- **Outcomes, read from the run records (D2).** Each launch's outcome comes from its latest run folder's `summary.json` and checkpoints (`afterslip.study.run_outcome`), never typed by hand. The runner acts on its own only where the record proves what happened:
+
+| record | outcome | runner |
+|---|---|---|
+| `complete`, final checkpoint with finite weights | completed | counts, whatever its success rate |
+| `complete`, non-finite weights in the final checkpoint | failed: diverged | a fresh seed if needed |
+| `failed`: an exception, including `TimeLimitReached` | failed | a fresh seed if needed |
+| `interrupted` (Ctrl-C), latest checkpoint not final | paused | continued on the next start: same launch and seed, `--resume` into a new run folder |
+| anything else: no `summary.json` (still running, killed, power loss), interrupted before the first checkpoint or after the final one, `complete` without a final checkpoint | held | nothing is launched until a person resolves it |
+
+  A checkpoint is final when it holds exactly the planned number of iterations, whatever its file name (a budget that ends on a checkpoint boundary writes a regular `step_*` file); a checkpoint with more iterations belongs to another budget and is refused. A held launch is resolved with a reason, under the study lock, by one of: `continue` (needs a verified non-final checkpoint), `failed`, or `complete` (needs a verified final checkpoint with finite weights, from a run whose manifest records the launch's seed and whose checkpoint records the study's training settings; the run's own record is kept as it is, a separate reconciliation file says its summary is reconstructed and its per-iteration timings are lost, and the `resolve` line names the checkpoint and its sha256). A launch without a usable checkpoint can only be resolved as failed: starting the same seed again from scratch would be a restart, and restarts use a new seed (FR-RL-07). A resolution never overrides what a record proves, and it is checked against the files every time the table is derived: if the checkpoint it relied on has gone, or a `complete` resolution's checkpoint is no longer the one it named with the same sha256, the launch is held again. Ctrl-C stops the whole invocation; nothing is launched after it.
+- **Surviving interruption (D3).** `launches.jsonl` is append-only: a line is written, flushed and synced **before** its run starts (launch number, seed, run folder; "continue" lines name the checkpoint), and resolutions are appended too. The table is derived from the log and the run folders on every start, so a runner killed at any moment is rebuilt from what is on disk, and starting it again never launches anything twice. A study lock held by the running process, from before the study is created or checked, refuses a second runner, a resolution and a table refresh on the same study, so a running job is never mistaken for a dead one. A study whose recorded settings differ from the current configuration is refused, so one study never mixes two experiments; since every launch builds its config again (the selected policy is looked up and its hashes checked), its settings are compared with the study's before anything is logged and again before it trains. A shortfall is declared only when all eight launches have ended (none paused or held): launch eight can still be continued.
+- **Divergence (D4).** A divergence that crashes is a failure; one that completes with non-finite weights is recorded as failed: diverged; a completed run with poor performance counts as completed.
+
+Study folder (`afterslip/study.py` module docstring):
+
+| file | content |
+|---|---|
+| `study.json` | the fixed settings, written once at the start |
+| `launches.jsonl` | append-only: `launch`, `continue` and `resolve` lines |
+| `runs/<run>/` | one fine-tuning run record (§8, §8.1) per `launch` or `continue` line |
+| `runs/<run>/reconciled.json` | only in a run resolved `complete`: the checkpoint it relies on and why; the run's own record is left as it is |
+| `table.json`, `table.md` | the derived table: each launch's seed, runs, outcome and reason; launches, completions, failures, open launches and the shortfall flag (T1.9) |
+
+The study runs with `python -m afterslip.upstream.seed_study run|resolve|table STUDY [overrides]` (`make seeds-can`, `make seed-resolve-can`, `make seed-table-can`). Every launch is a fine-tuning run from the selected policy with the launch's seed. The study's settings are the seed policy plus the settings a resume must match (`checkpoints.compatibility`), so the device and the checkpoint interval may differ between launches, and the training may not.
+
+The log, one JSON object per line in the order things happened; run folders and checkpoints are relative to the study:
+
+```json
+{"event": "launch",   "launch": 0, "seed": 300000, "run": "runs/00-300000"}
+{"event": "continue", "launch": 0, "run": "runs/00-300000-c1", "checkpoint": "runs/00-300000/checkpoints/step_000120000.pt"}
+{"event": "resolve",  "launch": 3, "as": "failed", "reason": "killed by the OS: out of memory"}
+```
+
+Reading the log refuses, with the file and line, anything this code did not write: a cut last line, a launch out of order or with another seed than its slot's, a continuation or resolution of a launch never started, an unknown resolution or event, and a run folder named twice. An outcome uses only a run's `summary.json` (`status`, `error`) and its latest complete checkpoint (`completed_iterations`, and the float tensors of `model` checked for NaN and inf); a partial `….pt.tmp` is never read.
+
+Why this order and these limits:
+
+- **The log line comes before the run.** If the machine dies one second into a run, the log already names its launch and seed, so the next start never hands out that slot again. The reverse order could leave an unlogged run whose slot is launched a second time, a silent restart.
+- **A resolution is logged last.** `reconciled.json` is written first and the `resolve` line after it, so a crash in between leaves the launch held and the reconciliation is simply written again; a logged completion is always backed by its file.
+- **The study lock** is the operating system's exclusive lock (`flock`) on `<study>/lock`, a file that is never removed. The kernel releases it when the holder exits or dies, even by SIGKILL or a power loss, so there is no stale lock, no takeover and no window between creating the file and owning it. The file holds the holder's process id, for the message only. It works on local file systems on macOS and Linux; a study on a network file system is not supported. `resolve` and the table refresh take the same lock, so a run that is still going is never resolved.
+- **The device is not a study setting**, as for a resume. Each run's manifest records the device it ran on, so a report can check whether launches ran on different devices.
+
 ## 9. Testing architecture
 
 | Topic | Decision |
@@ -493,6 +541,7 @@ D1 is proposed as the first hands-on implementation task. A code skeleton (inter
 | FR-EVAL-05 | §7.3 |
 | FR-TRK-01, -02 | §8 |
 | FR-RL-06 | §8.1 |
+| FR-RL-07 | §8.2 |
 | NFR-COD-01, NFR-PORT-03 | §9 |
 | FR-ART-01, -02, NFR-COD-02, NFR-LIC-01 | §10 |
 | NFR-PORT-01, -02 | §1, §2, §8 (device selection) |

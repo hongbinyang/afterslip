@@ -62,7 +62,7 @@ REINFLOW := third_party/ReinFlow
 UV_COMPILE := uv pip compile requirements.in --override requirements-overrides.txt \
               --python-version $(PYTHON_VERSION) --generate-hashes --quiet
 
-.PHONY: help platform check-platform check-tools check-submodules lock env sync install setup ffmpeg data-can pretrain-can select-policy eval-can curve-can divergence-states-can divergence-can smoke-policy finetune-pilot test smoke format lint typecheck remove-env
+.PHONY: help platform check-platform check-tools check-submodules lock env sync install setup ffmpeg data-can pretrain-can select-policy eval-can curve-can divergence-states-can divergence-can smoke-policy finetune-pilot seeds-can seed-resolve-can seed-table-can test smoke format lint typecheck remove-env
 
 help:  ## List the available targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -217,6 +217,18 @@ divergence-can:  ## Action divergence of CHECKPOINT= (a file or fine-tuning run)
 
 finetune-pilot:  ## Fine-tuning compute pilot from the selected policy (0.7): a few iterations per configuration
 	"$(ENV_PYTHON)" scripts/compute/finetune_pilot.py
+
+STUDY ?= outputs/studies/e1-can
+OVERRIDES ?=
+MAX_MINUTES ?=
+seeds-can:  ## Training-seed study of Can fine-tuning (1.6): launch, continue, count (STUDY=, OVERRIDES=, MAX_MINUTES= per run)
+	"$(ENV_PYTHON)" -m afterslip.upstream.seed_study run "$(STUDY)" $(OVERRIDES) $(if $(RUN),--run "$(RUN)") $(if $(MAX_MINUTES),--max-minutes $(MAX_MINUTES))
+
+seed-resolve-can:  ## Resolve a held launch of a study: LAUNCH= AS=continue|failed|complete REASON="..." (STUDY=, OVERRIDES= as for seeds-can)
+	"$(ENV_PYTHON)" -m afterslip.upstream.seed_study resolve "$(STUDY)" $(LAUNCH) $(AS) --reason "$(REASON)" $(OVERRIDES) $(if $(RUN),--run "$(RUN)")
+
+seed-table-can:  ## Derive and show a study's table without starting anything (STUDY=, OVERRIDES= as for seeds-can)
+	"$(ENV_PYTHON)" -m afterslip.upstream.seed_study table "$(STUDY)" $(OVERRIDES) $(if $(RUN),--run "$(RUN)")
 
 smoke-policy:  ## CPU smoke with the selected policy: 3 fixture episodes and a restored state (RUN= another run)
 	"$(ENV_PYTHON)" -m afterslip.evaluation.smoke $(if $(RUN),--run "$(RUN)") $(if $(NORM_SHA),--normalization-sha256 $(NORM_SHA))
