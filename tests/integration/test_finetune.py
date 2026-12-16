@@ -23,6 +23,16 @@ from afterslip.upstream import finetune
 pytestmark = pytest.mark.integration
 
 
+def test_the_worker_count_is_configurable(finetune_cfg, finetune_base, tmp_path):
+    """T1.5 (a): training with several workers completes; each adds its environment steps."""
+    cfg = finetune_cfg(tmp_path / "run", "env.n_envs=2")
+    result = finetune.run(cfg, tmp_path / "run", finetune_base, max_minutes=10)
+    steps = cfg.train.n_steps * 2 * cfg.act_steps
+    assert [it["env_steps"] for it in result["iterations"]] == [steps] * 3
+    manifest = json.loads((tmp_path / "run" / "manifest.json").read_text())
+    assert manifest["config"]["initial_env_seeds"] == [cfg.seed, cfg.seed + 1]
+
+
 def test_pilot_records_iterations_and_updates_the_actor(finetune_cfg, finetune_base, tmp_path):
     out = tmp_path / "pilot"
     cfg = finetune_cfg(out)

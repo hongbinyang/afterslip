@@ -91,6 +91,13 @@ Some rows contain both: the Core part and the project-check part are labelled se
 - (b) both interrupted runs are resumed from their latest complete checkpoint into a new folder, and only the missing iteration runs. The graceful-interruption test also checks that the main process's generator states equal the checkpoint's right after the restore, and that the manifest records the source checkpoint (path, sha256) and what was not restored; the hard-kill test checks the resumed run's counters. A run resumed from the 80-step checkpoint of an uninterrupted run ends with the same counters, optimizer step counts, learning rates and scheduler state as that run.
 - Not tested separately: a kill at an arbitrary, untimed moment. Whatever the moment, the run folder holds only complete checkpoints and at most one partial `.tmp`, which is the case tested.
 
+**T1.5 as implemented (milestone 1.5b):**
+
+- (a) `tests/integration/test_finetune.py`: a tiny training run with 2 workers completes and counts the environment steps of both. The full rollout size with 1, 5 and 10 workers is run by `make finetune-pilot`, not by the test suite.
+- (b) `tests/integration/test_workers.py`: fixture seeds 11, 12 and 13, each with its own fixed action sequence, replayed alone and together, in two worker orders. Observations, rewards, terminated and truncated flags must be exactly equal per seed over 8 action chunks, with a step limit of 20 so that the replay crosses an episode boundary and includes the next reset. Different seeds must give different episodes. It needs no downloaded data.
+- Throughput: `tests/unit/test_finetune_pilot_scaling.py` checks the speedup, efficiency and projection arithmetic on made-up numbers, including failed and missing runs. The measured figures are a record (setup.md §6.6), not a pass criterion.
+- Not tested: equality on another backend or between machines, full 300-step episodes, and equality of whole training runs with different worker counts (not expected).
+
 **T1.6 as implemented (milestone 1.6):** unit tests in `tests/unit/test_study_table.py` (hand-built run folders and logs) and `tests/unit/test_study_runner.py` (the runner with a simulated trainer that completes, crashes, is interrupted, diverges or is killed on cue), and integration tests in `tests/integration/test_seed_study.py` (the real trainer on the tiny fine-tuning config, a study of two launches), run by `make test` on CPU:
 
 - Seeds: launch k uses 300000 + 1000·k for k = 0 … 7; other launches and `n_envs` outside 1 … 1000 are refused; each run's manifest records its launch's seed.
