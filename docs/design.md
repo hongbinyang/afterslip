@@ -417,11 +417,14 @@ E1 and every later RL comparison train one fixed configuration once per training
 - **Surviving interruption (D3).** `launches.jsonl` is append-only: a line is written, flushed and synced **before** its run starts (launch number, seed, run folder; "continue" lines name the checkpoint), and resolutions are appended too. The table is derived from the log and the run folders on every start, so a runner killed at any moment is rebuilt from what is on disk, and starting it again never launches anything twice. A study lock held by the running process, from before the study is created or checked, refuses a second runner, a resolution and a table refresh on the same study, so a running job is never mistaken for a dead one. A study whose recorded settings differ from the current configuration is refused, so one study never mixes two experiments; since every launch builds its config again (the selected policy is looked up and its hashes checked), its settings are compared with the study's before anything is logged and again before it trains. A shortfall is declared only when all eight launches have ended (none paused or held): launch eight can still be continued.
 - **Divergence (D4).** A divergence that crashes is a failure; one that completes with non-finite weights is recorded as failed: diverged; a completed run with poor performance counts as completed.
 
+- **One code version per study, and launches in sessions (2026-12-16, before E1).** The first launch freezes the commits of the project and of the ReinFlow submodule in `code.json`. Before each launch and continuation is logged, the runner refuses a checkout at another commit, tracked files with local changes, or a commit it cannot read; switching branches between two launches would otherwise train seeds with different code. The check reads the checkout, so files git does not track are not seen. `table` and `resolve` work from any commit. `--launches N` (`LAUNCHES=N`) starts at most N new launches per invocation, whatever their outcome, so a study can be split into sessions; a continuation keeps its launch's slot and is not counted, and 0 only finishes a paused launch. The limit only changes when launches run, not which seeds they use.
+
 Study folder (`afterslip/study.py` module docstring):
 
 | file | content |
 |---|---|
 | `study.json` | the fixed settings, written once at the start |
+| `code.json` | the commits of the project and of ReinFlow, written once before the first launch |
 | `launches.jsonl` | append-only: `launch`, `continue` and `resolve` lines |
 | `runs/<run>/` | one fine-tuning run record (§8, §8.1) per `launch` or `continue` line |
 | `runs/<run>/reconciled.json` | only in a run resolved `complete`: the checkpoint it relies on and why; the run's own record is left as it is |

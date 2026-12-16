@@ -144,3 +144,87 @@ Each configuration has a limit of 45 minutes inside the run (it records its prog
 **Expected output:** one line per iteration (`iteration 2: 60000 env steps in … s (rollout …, of which environment …; update …)`), then a table per configuration and a projection, e.g. `Projection (cpu-10env): … h per seed at upstream's Can budget (… to … h from the single iterations); … h for 5 seeds, … h for 8`.
 
 **Run folder:** `outputs/finetune-pilot/<YYYY-MM-DD_HH-MM-SS>/` with one run record per configuration (`cpu-1env/`, `cpu-5env/`, `cpu-10env/`: `manifest.json`, `console.log`, `summary.json`, and upstream's own log folder `upstream/`) and `pilot-summary.json` with the table, the machine's load average before each run and the labelled projection. The projection uses the 10-worker configuration only, because E1 runs with 10; if that one is not complete, there is no projection. It uses upstream's Can budget (151 x 50 x 300 x 4 ≈ 9.1M environment steps per seed) only as a reference; the M1 budget is decision 1.10. It excludes the learning-curve evaluation after training and failed or repeated launches. CUDA and Linux training speed are not measured.
+
+## E1: fine-tuning on five training seeds (milestone M1)
+
+**What it does** (`afterslip/upstream/seed_study.py`, design §8.2): fine-tunes the selected policy π₀ with the project config (`configs/finetune/can_ppo_reflow_mlp_state.yaml`, 151 iterations = 9.06 M environment steps) once per training seed: 300000, 301000, 302000, 303000 and 304000. If fewer than five complete, fresh seeds follow, up to eight launches. Every launch stays in the table, whatever happened to it.
+
+**Sessions (decided 2026-12-16 by the project lead).** Estimated from the 1.5b pilot and π₀'s evaluation time (M2 Pro); the first seed gives a better figure:
+
+| Session | Command | Training | Curves |
+|---|---|---|---|
+| 1 | `make seeds-can LAUNCHES=1 STUDY=outputs/studies/e1-can`, then the check below | 2.8 h | 15 min |
+| 2 | `make seeds-can LAUNCHES=2 STUDY=outputs/studies/e1-can` | 5.5 h | 30 min |
+| 3 | `make seeds-can LAUNCHES=2 STUDY=outputs/studies/e1-can` | 5.5 h | 30 min |
+
+**Before every session:**
+
+1. The checkout is at the study's commit (`outputs/studies/e1-can/code.json`; for session 1, the current `main`) and `git status` shows no changed files. The runner refuses anything else.
+2. The Mac is plugged in with the lid open, and no heavy work runs. Leave the checkout's files alone until the session ends.
+
+**Run** (from the repository root; `caffeinate -i` keeps the Mac awake while the command runs):
+
+```bash
+caffeinate -i make seeds-can LAUNCHES=1 STUDY=outputs/studies/e1-can
+```
+
+It prints one line per iteration, about 66 s apart, and `checkpoint: step_….pt` every 10 iterations (about 11 minutes). It ends with `[study] stop: 1 new launch(es) this time, as asked` and the table.
+
+Every command names the same study folder, `STUDY=outputs/studies/e1-can`, and no `OVERRIDES`.
+
+**Stopping early.** Look in the **current run folder** first: the newest one, also when it continues an earlier run (`…-c1`). A checkpoint in an earlier folder of the same seed does not help, and a file ending in `.pt.tmp` is unfinished and does not count:
+
+```bash
+ls "outputs/studies/e1-can/runs/$(ls -t outputs/studies/e1-can/runs | head -1)/checkpoints"
+```
+
+- **It has a finished `.pt` file:** press Ctrl-C once. At most the work since that checkpoint is lost (about 11 minutes), and the launch is `paused`. The next session continues it first, and that does not count as a new launch, so its remaining time comes on top: `LAUNCHES=1` finishes the paused launch and then trains one more seed for 2.8 h. To finish only the paused launch:
+
+  ```bash
+  caffeinate -i make seeds-can LAUNCHES=0 STUDY=outputs/studies/e1-can
+  ```
+
+- **It has none yet, or no such folder:** stopping loses the seed, even if an earlier folder has checkpoints. The launch is `held` and can only be resolved as failed, and a fresh seed replaces it. Wait for the first checkpoint if you can.
+
+**After a crash of the Mac or a closed terminal.** Make sure no session is still running, then refresh the table:
+
+```bash
+make seed-table-can STUDY=outputs/studies/e1-can
+```
+
+Only a `held` launch is resolved; a `paused` one just continues with the next session. Choose by the latest checkpoint in the launch's latest run folder:
+
+| Latest finished checkpoint | `AS=` | Effect |
+|---|---|---|
+| not the final one | `continue` | the next session continues from it |
+| the final one (151 iterations), finite weights | `complete` | counts as completed; the command verifies the checkpoint and writes `reconciled.json` |
+| none, or the final one with non-finite weights | `failed` | stays in the table; a fresh seed if needed |
+
+`LAUNCH` is the number in the table's first column, counted from 0. The command refuses `continue` and `complete` if the checkpoint does not support them. For example:
+
+```bash
+make seed-resolve-can STUDY=outputs/studies/e1-can LAUNCH=0 AS=continue REASON="power loss during iteration 40"
+```
+
+**Learning curve** of each completed seed (validation seeds; π₀ and the 15 intermediate checkpoints with 50 episodes, the final one with 200). `RUN` is the launch's **latest** run folder in the table; the curve finds the earlier ones itself. Replace `00-300000` here and below if the launch was continued (`00-300000-c1`) or another seed completed first:
+
+```bash
+make curve-can RUN=outputs/studies/e1-can/runs/00-300000
+```
+
+**Check after the first completed seed: technical only.** A poor success rate is recorded and the study goes on; seeds are never stopped, dropped or replaced because of their results. If a defect requires another configuration or other code, a new study starts and this one is reported too. Check that:
+
+- the table says `completed` (all iterations, finite weights), and there are 15 `step_…` checkpoints over all run folders of the launch together, and one `final_step_009060000.pt` in the latest;
+- the wall time per iteration stayed near 66 s to the end (seconds: `result.iterations[].wall_s` in each run folder's `summary.json`); update the estimates above if not;
+- the curve has every checkpoint, none refused, and its figure is written;
+- **K for the action divergence** (design §7.3): two measurements of this run with independent noise lead to the same conclusion. `STATES` is the frozen state set, `outputs/eval/can-divergence-states/<date_time>`:
+
+```bash
+make divergence-can CHECKPOINT=outputs/studies/e1-can/runs/00-300000 STATES=outputs/eval/can-divergence-states/2026-12-14_15-57-33
+```
+
+```bash
+make divergence-can CHECKPOINT=outputs/studies/e1-can/runs/00-300000 STATES=outputs/eval/can-divergence-states/2026-12-14_15-57-33 NOISE_SEED=18001
+```
+
+**Study folder:** `outputs/studies/e1-can/` with `study.json` (settings), `code.json` (commits), `launches.jsonl` (the log), `runs/` (one run record per launch or continuation, about 0.2 GB each) and `table.md`. Do not edit or delete anything in it. The results are development evidence on validation seeds, not the final E1 test (M3).

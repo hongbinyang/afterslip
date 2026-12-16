@@ -17,6 +17,17 @@ from afterslip.upstream import finetune, seed_study
 pytestmark = pytest.mark.integration
 
 
+CODE = {"commit": "1" * 40, "branch": "main", "modified": False, "reinflow_commit": "2" * 40}
+
+
+@pytest.fixture(autouse=True)
+def committed_code(monkeypatch):
+    """A clean checkout, so that the tests also run from a working copy with local changes.
+
+    The manifests written in these tests name it too; what runs is this checkout's code."""
+    monkeypatch.setattr(seed_study.runs, "code_revision", lambda: CODE)
+
+
 @pytest.fixture
 def small_study(monkeypatch):
     """Two launches planned, at most three."""
@@ -49,6 +60,25 @@ def test_a_study_trains_each_launch_with_its_own_seed(small_study, tiny_run, tmp
     # Running it again starts nothing: the study is done.
     seed_study.main(["run", str(folder), *overrides(), "--run", str(tiny_run)])
     assert len((folder / "launches.jsonl").read_text().splitlines()) == 2
+
+
+def test_sessions_of_one_launch_and_the_frozen_code(small_study, tiny_run, tmp_path, monkeypatch):
+    folder = tmp_path / "study"
+    command = ["run", str(folder), *overrides(), "--run", str(tiny_run), "--launches", "1"]
+    seed_study.main(command)
+    assert json.loads((folder / "table.json").read_text())["launches"] == 1
+    frozen = json.loads((folder / "code.json").read_text())
+    assert frozen == {"commit": "1" * 40, "reinflow_commit": "2" * 40}
+
+    monkeypatch.setattr(seed_study.runs, "code_revision", lambda: {**CODE, "commit": "3" * 40})
+    with pytest.raises(study.StudyError, match="not the study's"):
+        seed_study.main(command)
+    seed_study.main(["table", str(folder), *overrides(), "--run", str(tiny_run)])  # still works
+    assert len((folder / "launches.jsonl").read_text().splitlines()) == 1
+
+    monkeypatch.setattr(seed_study.runs, "code_revision", lambda: CODE)
+    seed_study.main(command)
+    assert json.loads((folder / "table.json").read_text())["completed"] == 2
 
 
 def test_a_study_refuses_other_training_settings(small_study, tiny_run, tmp_path):

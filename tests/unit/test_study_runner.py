@@ -336,6 +336,119 @@ def test_a_trainer_that_refuses_to_start_stops_the_runner(tmp_path):
     assert len(log_lines(tmp_path)) == 1  # one launch logged, nothing else started
 
 
+# --- A limited number of launches per invocation ----------------------------------------------
+
+
+def run_some(tmp_path: Path, trainer: Trainer, max_new: int) -> tuple[study.Table, study.Action]:
+    return study.run_study(tmp_path, SETTINGS, ITERATIONS, trainer, max_new=max_new)
+
+
+def test_three_sessions_of_one_two_and_two_launches(tmp_path):
+    trainer = Trainer({})
+    for max_new, launches in [(1, 1), (2, 3), (2, 5)]:
+        result, action = run_some(tmp_path, trainer, max_new)
+        assert len(result.rows) == result.completed == launches
+    assert action.kind == study.DONE
+    assert [c[0] for c in trainer.calls] == [seed(k) for k in range(5)]
+    assert (tmp_path / "table.md").is_file()
+
+
+def test_a_failed_launch_counts_toward_the_limit(tmp_path):
+    trainer = Trainer({seed(0): ["crash@1"]})
+    result, action = run_some(tmp_path, trainer, 1)
+    assert (result.failed, len(result.rows)) == (1, 1)
+    assert (action.kind, action.launch) == (study.LAUNCH, 1)  # not started
+
+
+@pytest.mark.parametrize(("max_new", "launches"), [(0, 1), (1, 2)])
+def test_a_continuation_does_not_count_toward_the_limit(tmp_path, max_new, launches):
+    trainer = Trainer({seed(0): ["ctrl-c@1", "complete"]})
+    with pytest.raises(KeyboardInterrupt):
+        run_some(tmp_path, trainer, 1)
+    result, _ = run_some(tmp_path, trainer, max_new)
+    assert len(result.rows) == result.completed == launches
+    assert len(result.rows[0].runs) == 2
+
+
+def test_a_negative_limit_is_refused(tmp_path):
+    with pytest.raises(ValueError, match="0 or more"):
+        run_some(tmp_path / "study", Trainer({}), -1)
+    assert not (tmp_path / "study").exists()
+
+
+# --- One code version per study ----------------------------------------------------------------
+
+CODE = {"commit": "1" * 40, "branch": "main", "modified": False, "reinflow_commit": "2" * 40}
+
+
+def run_code(
+    tmp_path: Path, trainer: Trainer, code: dict, max_new: int | None = 1
+) -> tuple[study.Table, study.Action]:
+    return study.run_study(
+        tmp_path, SETTINGS, ITERATIONS, trainer, max_new=max_new, code=lambda: code
+    )
+
+
+def test_the_code_is_frozen_before_the_first_launch(tmp_path):
+    run_code(tmp_path, Trainer({}), CODE)
+    frozen = json.loads((tmp_path / "code.json").read_text())
+    assert frozen == {"commit": CODE["commit"], "reinflow_commit": CODE["reinflow_commit"]}
+    result, _ = run_code(tmp_path, Trainer({}), {**CODE, "branch": "renamed"})
+    assert result.completed == 2  # the branch name is not part of the code
+
+
+OTHER_CODE = [
+    ({"commit": "3" * 40}, "commit 1{40} -> 3{40}"),
+    ({"reinflow_commit": "3" * 40}, "reinflow_commit 2{40} -> 3{40}"),
+    ({"modified": True}, "local changes"),
+    ({"commit": None, "modified": None}, "cannot be read"),
+]
+
+
+@pytest.mark.parametrize(("change", "message"), OTHER_CODE)
+def test_other_code_is_refused_before_a_launch_is_logged(tmp_path, change, message):
+    run_code(tmp_path, Trainer({}), CODE)
+    before = (tmp_path / "launches.jsonl").read_text()
+    trainer = Trainer({})
+    with pytest.raises(study.StudyError, match=message):
+        run_code(tmp_path, trainer, {**CODE, **change})
+    assert trainer.calls == [] and (tmp_path / "launches.jsonl").read_text() == before
+    study.derive_table(tmp_path, ITERATIONS)  # the table can still be read
+
+
+def test_other_code_is_refused_before_a_continuation_is_logged(tmp_path):
+    with pytest.raises(KeyboardInterrupt):
+        run_code(tmp_path, Trainer({seed(0): ["ctrl-c@1"]}), CODE)
+    before = (tmp_path / "launches.jsonl").read_text()
+    with pytest.raises(study.StudyError, match="not the study's"):
+        run_code(tmp_path, Trainer({}), {**CODE, "commit": "3" * 40}, 0)
+    assert (tmp_path / "launches.jsonl").read_text() == before
+
+
+def test_code_changed_during_a_launch_stops_the_next_one(tmp_path):
+    current = dict(CODE)
+
+    def train(seed_: int, run_: Path, resume: Path | None) -> None:
+        Trainer({})(seed_, run_, resume)
+        current["commit"] = "3" * 40  # someone switches the branch meanwhile
+
+    with pytest.raises(study.StudyError, match="not the study's"):
+        study.run_study(tmp_path, SETTINGS, ITERATIONS, train, code=lambda: current)
+    assert len(log_lines(tmp_path)) == 1
+
+
+def test_a_new_study_is_not_created_from_modified_files(tmp_path):
+    with pytest.raises(study.StudyError, match="local changes"):
+        run_code(tmp_path, Trainer({}), {**CODE, "modified": True})
+    assert not (tmp_path / "study.json").exists() and not (tmp_path / "code.json").exists()
+
+
+def test_a_study_with_launches_but_no_frozen_code_is_refused(tmp_path):
+    run_some(tmp_path, Trainer({}), 1)
+    with pytest.raises(study.StudyError, match=r"no code\.json"):
+        run_code(tmp_path, Trainer({}), CODE)
+
+
 def test_appended_events_are_whole_lines(tmp_path):
     study.append_event(tmp_path, {"event": "launch", "launch": 0, "seed": seed(0), "run": "runs/a"})
     assert (tmp_path / "launches.jsonl").read_text().endswith("}\n")

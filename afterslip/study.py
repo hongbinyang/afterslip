@@ -13,6 +13,7 @@ seed. The rules (requirements FR-RL-07 and §10 M1; decided 2026-12-14, docs/des
 The study folder:
 
     <study>/study.json        the fixed settings (written once, at the start)
+    <study>/code.json         the code it runs with: commits, frozen before the first launch
     <study>/launches.jsonl    append-only log: one line per launch, continuation, resolution
     <study>/runs/<run>/       one fine-tuning run record per line "launch" or "continue"
     <study>/runs/<run>/reconciled.json   only in a run resolved "complete" (resolve)
@@ -472,6 +473,45 @@ def start_study(study: Path, settings: dict[str, Any]) -> None:
     path.write_text(json.dumps(settings, indent=2) + "\n")
 
 
+CODE_KEYS = ("commit", "reinflow_commit")  # of runs.code_revision: what a study freezes
+
+
+def check_code(study: Path, revision: dict[str, Any]) -> None:
+    """Freeze the study's code in <study>/code.json, or check that `revision` is that code.
+
+    revision: runs.code_revision(), the checkout as it is now. Every launch of a study must
+    run the same code, so before each launch and continuation:
+    - a commit that cannot be read, or tracked files with local changes: StudyError;
+    - no code.json and nothing launched yet: write the CODE_KEYS of `revision`;
+    - no code.json but launches in the log: StudyError (their code is not known to be this);
+    - code.json: StudyError if a commit differs.
+    Looking at a study's table or resolving a launch does not need the same code.
+    """
+    study = Path(study)
+    code = {key: revision.get(key) for key in CODE_KEYS}
+    if None in code.values() or revision.get("modified") is None:
+        raise StudyError("the code's commit cannot be read (does `git status` work here?)")
+    if revision["modified"]:
+        raise StudyError(
+            "tracked files have local changes (see `git status`): a study trains only from a commit"
+        )
+    path = study / "code.json"
+    if path.is_file():
+        frozen = json.loads(path.read_text())
+        changed = [
+            f"{k} {frozen.get(k)} -> {code[k]}" for k in CODE_KEYS if frozen.get(k) != code[k]
+        ]
+        if changed:
+            raise StudyError(
+                f"{study}: the code is not the study's: {'; '.join(changed)}. "
+                "Check out the study's commit to go on"
+            )
+        return
+    if (study / "launches.jsonl").is_file():
+        raise StudyError(f"{study}: it has launches but no code.json naming their code")
+    path.write_text(json.dumps(code, indent=2) + "\n")
+
+
 # --- The runner --------------------------------------------------------------------------------
 
 # train(seed, run_folder, resume_checkpoint_or_None): one fine-tuning run into run_folder.
@@ -490,20 +530,29 @@ def run_study(
     planned_iterations: int,
     train: Trainer,
     check: Callable[[], None] | None = None,
+    max_new: int | None = None,
+    code: Callable[[], dict[str, Any]] | None = None,
 ) -> tuple[Table, Action]:
-    """Run the study until it is DONE, has a SHORTFALL, or must WAIT; return the last
-    table and action.
+    """Run the study until it is DONE, has a SHORTFALL, must WAIT, or has started `max_new`
+    new launches; return the last table and action.
+
+    max_new: how many new launches this invocation may start, whatever their outcome; None
+    is no limit. A continuation keeps its launch's slot and does not count, so 0 only
+    finishes a paused launch. The returned action is then the LAUNCH that was not started.
+    code: reads the checkout's revision (runs.code_revision) for check_code; None skips it.
 
     with study_lock(study):                      (initialization included: two runners
                                                   can never both create or check a study)
-    1. start_study(study, settings)              (a refusal starts nothing)
+    1. start_study(study, settings)              (a refusal starts nothing; a new study
+                                                  first freezes its code, check_code)
     2. loop
          table = derive_table(...); action = next_action(table)
          print one line: f"[study] {action.kind}: {action.reason}"
          not LAUNCH or CONTINUE -> leave the loop
-         check(), if given, before anything is logged: it raises if what the next run would
-           train no longer matches the study (e.g. another selected policy); nothing is
-           logged and the runner stops
+         LAUNCH, but max_new reached -> leave the loop
+         check_code(study, code()), then check(), if given, before anything is logged: they
+           raise if the code, or what the next run would train, no longer matches the study
+           (e.g. another selected policy); nothing is logged and the runner stops
          LAUNCH:   run = "runs/" + run_name(launch, 0); append the "launch" event;
                    resume = None
          CONTINUE: the launch's row; resume = the path of latest(study / row.runs[-1]);
@@ -516,7 +565,12 @@ def run_study(
     3. write_table(study, table) and return (table, action)
     """
     study = Path(study)
+    if max_new is not None and max_new < 0:
+        raise ValueError(f"max_new={max_new}: 0 or more")
+    started = 0
     with study_lock(study):
+        if code is not None and not (study / "study.json").is_file():
+            check_code(study, code())
         start_study(study, settings)
         while True:
             table = derive_table(study, planned_iterations)
@@ -525,6 +579,11 @@ def run_study(
             if action.kind not in (LAUNCH, CONTINUE):
                 break
             assert action.launch is not None
+            if action.kind == LAUNCH and max_new is not None and started >= max_new:
+                print(f"[study] stop: {started} new launch(es) this time, as asked", flush=True)
+                break
+            if code is not None:
+                check_code(study, code())
             if check is not None:
                 check()
             seed = seed_for(action.launch)
@@ -534,6 +593,7 @@ def run_study(
                     study, {"event": "launch", "launch": action.launch, "seed": seed, "run": run}
                 )
                 resume = None
+                started += 1
             else:
                 row = table.rows[action.launch]
                 found = latest(study / row.runs[-1])

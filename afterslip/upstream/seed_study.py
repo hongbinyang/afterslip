@@ -4,15 +4,18 @@ The study runner (afterslip.study.run_study) with the real trainer: every launch
 continuation is one afterslip.upstream.finetune run into <study>/runs/<run>/, from the
 selected policy (or --run), with the launch's seed and the same config overrides.
 
-    python -m afterslip.upstream.seed_study run STUDY [key=value ...] [--max-minutes M]
+    python -m afterslip.upstream.seed_study run STUDY [key=value ...] [--launches N]
+        [--max-minutes M]
     python -m afterslip.upstream.seed_study resolve STUDY LAUNCH {continue,failed,complete}
         --reason "..." [key=value ...]
     python -m afterslip.upstream.seed_study table STUDY [key=value ...]
 
 `run` goes on until five launches have completed, a shortfall is declared, or a held launch
-waits for `resolve`; starting it again continues where the study stands. Ctrl-C stops the
+waits for `resolve`, or --launches new launches have been started; starting it again
+continues where the study stands. Ctrl-C stops the
 whole invocation: the interrupted run is continued on the next start. Repeat the same
-overrides on every command: a study whose settings differ is refused.
+overrides on every command: a study whose settings differ is refused. Every run trains from
+the commit the study started with, without local changes; `table` and `resolve` work from any.
 """
 
 from __future__ import annotations
@@ -23,7 +26,7 @@ from typing import Any
 
 from omegaconf import DictConfig
 
-from afterslip import checkpoints, study
+from afterslip import checkpoints, runs, study
 from afterslip.upstream import finetune
 
 
@@ -100,12 +103,17 @@ def main(argv: list[str] | None = None) -> None:
     resolve_p.add_argument("resolution", choices=study.RESOLUTIONS)
     resolve_p.add_argument("--reason", required=True)
     run_p.add_argument("--max-minutes", type=float, default=None, help="per run")
+    run_p.add_argument(
+        "--launches", type=int, default=None, help="new launches this time (0: only continue)"
+    )
     for p in (run_p, resolve_p, table_p):
         p.add_argument("overrides", nargs="*", help="config key=value overrides")
         p.add_argument("--run", type=Path, default=None, help="default: the selected policy")
         p.add_argument("--normalization-sha256", default=None, help="for runs before 0.3b")
     args = parser.parse_args(argv)
 
+    if args.command == "run" and args.launches is not None and args.launches < 0:
+        parser.error("--launches: 0 or more")
     settings, planned = configure(args.study, args.overrides, args.run, args.normalization_sha256)
     if args.command == "run":
         train = make_trainer(
@@ -116,7 +124,9 @@ def main(argv: list[str] | None = None) -> None:
             again, _ = configure(args.study, args.overrides, args.run, args.normalization_sha256)
             check_settings(again, settings)
 
-        study.run_study(args.study, settings, planned, train, check)
+        study.run_study(
+            args.study, settings, planned, train, check, args.launches, runs.code_revision
+        )
     elif args.command == "resolve":
         row = study.resolve(
             args.study,
