@@ -50,14 +50,14 @@ The research question is to be answered first on a standard benchmark: a Franka 
 
 ## Status
 
-**M0 in progress.** The first milestone is **M0 Verify**: confirm the pretrained checkpoints and datasets, their licenses, and a CPU smoke test. See requirements §10, [docs/milestones.md](docs/milestones.md), and the running results in [reports/M0.md](reports/M0.md). What exists so far:
+**M1 closed; M2 next.** M0 (verify the starting point) closed on 2026-12-08 ([reports/M0.md](reports/M0.md)). M1 fine-tuned the pretrained policy with RL on normal episodes only; its report is [reports/M1.md](reports/M1.md). Plan and status per item: [docs/milestones.md](docs/milestones.md). What exists so far:
 
-- a locked environment (`make setup`) validated on macOS Apple Silicon and on Linux x86-64 CPU (in a clean container)
-- CI on GitHub Actions (Linux CPU): lint, type check and the full test suite on every push
-- the Can task adapter (robosuite `PickPlaceCan`, Panda), the fixed-camera observer recorder, and in-memory environment snapshots with exact restore and replay, each covered by integration tests
-- one expected failure remains by design: restoring the simulator state alone does not reproduce an episode, which is why the full snapshot exists
-- the upstream reference code (ReinFlow) pinned as a submodule, installed and running the Can task
-- no pretrained policy has been loaded yet: the released Can flow checkpoint is image-based, while the project uses state-based policies; so a state-based π₀ will be pretrained with the upstream code (Path 2; see [reports/M0.md](reports/M0.md))
+- a locked environment (`make setup`) validated on macOS Apple Silicon and on Linux x86-64 CPU, and CI on GitHub Actions (Linux CPU): lint, type check and the full test suite on every push
+- the Can task adapter (robosuite `PickPlaceCan`, Panda), the fixed-camera observer recorder, and in-memory environment snapshots with exact restore and replay
+- a state-based pretrained policy π₀ (Path 2), which succeeds on 185 of 200 validation episodes
+- RL fine-tuning with the pinned upstream code (ReinFlow), with run records, checkpoints and resume, a seed runner, learning curves, standalone evaluation and action divergence
+- first fine-tuning results (validation seeds, development only): five training seeds, all completed; the fine-tuned policies succeed on 199–200 of the same 200 episodes
+- not yet built: disturbances (drops, misgrasps), the saved disturbance states, and the forgetting mitigations; recovery has not been measured
 
 ## Proposed stack
 
@@ -89,7 +89,7 @@ docs/
   setup.md           environment, stack, versions, package management
   run-cards.md       how to run long jobs (pretraining, evaluation) by hand
   seeds.md           reset-seed ranges for fixtures, validation and the final test
-reports/             milestone reports (M0.md: running results)
+reports/             milestone reports (M0.md, M1.md)
 tests/               unit, integration and smoke tests
 third_party/ReinFlow pinned upstream reference code (git submodule; clone with --recurse-submodules)
 outputs/             generated local results (git-ignored)
