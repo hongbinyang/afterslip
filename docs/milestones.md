@@ -124,6 +124,8 @@ Note: E1 here uses validation seeds for development and is also the first round 
 
 **Decision points [open]:** the parameter set in 2.0 (recorded in the design lock); response to any review trigger; δ (2.9); approval of the design lock (2.10).
 
+**Decided:** learning-rate schedule start, option **O** (project lead, 2026-12-18): on a fresh start, every M2 and M3 ReinFlow run sets both scheduler counters to 151 (position 51 of a 100-step cycle), as E1 did, whatever the budget; a resume restores the saved scheduler and optimizer state instead; the learning-rate plot no longer advances the live schedulers. Reason: the 3.0M budget (1.10) was read from E1 curves trained with this offset, and keeping E1's rate path changes one thing at a time when disturbances are introduced. Alternative not taken: **W**, a fresh warmup with an actor rate about 46% higher on average through 3.0M. Known cost of O: the actor rate is near its minimum at 3.0M, and a 6.0M run passes a restart; the 3.0M-vs-6.0M pilot compares budgets but cannot isolate the restart. M3 still trains fresh nominal-only runs (E1 used other code; 3.4). Design note: `docs/m2-learning-rate.md`, committed with M2.A.
+
 **Review triggers (validation only):** π₀ succeeds on > 80% of disturbed validation states; < 50% of validation states verified recoverable. Thresholds are starting points and are revisited with rationale; any design change happens before the lock.
 
 **Parameters to decide before the lock (2.0):**
@@ -159,6 +161,25 @@ Note: E1 here uses validation seeds for development and is also the first round 
 | 2.10 | **Design-lock record**: all 2.0 parameters, step budget (1.10), mitigation, **selected** hyperparameter values for every Core configuration (2.9c) and the search spaces they came from, δ, re-grasp definition, unseen-arrangement distribution, bootstrap code commit | Lock approved and committed (git tag `design-lock`) **before** 2.11 |
 | 2.11 | Test bank (≥ 200 states) generated and hashed after the lock tag; fixed test video subset drawn by the locked rule | Hash and video-subset IDs in a post-lock bank manifest; test bank never loaded by training code (enforced by access controls and tests appropriate to the chosen storage design) |
 | 2.12 | M2 report | `reports/M2.md` merged |
+
+**Delivery plan** (project lead, 2026-12-18). Twelve task items in this order. Each is one exercise: the architect's design and skeleton, implementation by the project lead, the architect's review, cleanup, the project lead's review, one local squashed commit, the product check, the project lead's final acceptance, explicit permission to push, then the CI result. The 2.0 parameter table above is updated as each parameter is decided.
+
+| Task | Items | Done when | Depends on |
+|---|---|---|---|
+| M2.A Schedule | O, prerequisite of all M2 training | Plotting no longer moves the live schedulers; offset 151 set explicitly on fresh starts and recorded in config provenance and run records; tests on fixtures: rates actually used for budgets of 20, 50 and 100 iterations share their prefix with plotting on or off, match the original 151-iteration setup, cover the two critic-only iterations and both restart boundaries, and a resume across a restart continues the schedule; upstream submodule unchanged; deviation entry in the provenance record | — |
+| M2.B Video | Evaluator–recorder connection (0.3e) | An evaluation command records videos with the metadata record above, linked from the per-episode records; D1 recorded (π₀ and one E1 policy on the same validation seeds), closing the M1 limit. May overlap C; done before the M2 demo | — |
+| M2.C State | 2.1, 2.6 | Their DoD | — |
+| M2.D Disturbances | 2.2, 2.3 | Their DoD | C |
+| M2.E Banks | 2.4, 2.5 | Their DoD; an initial N recorded before labelling, then confirmed or revised on validation; FR-DIS-08 (online vs bank) decided | D |
+| M2.F Disturbed evaluation | 2.7, 2.7b, 2.8 | Their DoD; review-trigger result decided by the project lead (go, or redesign before any training) | E |
+| M2.G Statistics | 2.9b, 2.9 | Their DoD; 2.9b's synthetic tests can start any time | 2.9: F |
+| M2.H Pilot and tuning plan | 2.9c plan | Committed before the first pilot launch: pilot configurations, validation metric, improvement threshold, nominal-retention guard, rule for conflicting results; scratch-baseline schedule (proposed by the architect, approved by the project lead); candidate grid and seeds per candidate; updated compute projection if the grid differs from the M1 scenario | A, F, G |
+| M2.I Training implementation | 2.9c code, 2.9d | Before any launch: nominal/disturbed mix sampler with its ratio (FR-RL-03); M-aux hook with a test that β = 0 reproduces M-none's update; RL-from-scratch baseline; each configuration passes a fixture smoke run with its logging; 2.9d's distribution in config and its sampler test (samples fall outside the training range). 2.9d may move earlier once the nominal support is documented | A, E |
+| M2.J Pilot and tuning results | 2.9c | Selection log with every launch, failure and validation score; budget chosen (3.0M or 6.0M) | H, I |
+| M2.K Design lock | 2.10 | Lock record approved and committed; tag `design-lock` | J |
+| M2.L Test bank and report | 2.11, 2.12 | Their DoD; test bank generated only after the tag | K |
+
+**Compute for M2** (training only, from the M1 projection, which stays the baseline for the 2× review trigger): 40.5–49.5 h if the budget stays at 3.0M (tuning 27–36 h, pilot extension to 6.0M 13.5 h), 54–72 h if it moves to 6.0M. Not yet included: disturbed-episode and restore overhead, M-aux's extra loss, evaluation suites, bank generation and labelling, and relaunches.
 
 ---
 
