@@ -92,6 +92,10 @@ keys:
   env.wrappers.multi_step.max_episode_steps: can
   env.wrappers.multi_step.reset_within_step: can
   train.n_train_itr: can
+  train.lr_start_step:
+    value: 151
+    from: null
+    reason: Preserve the E1 cosine schedule start independently of the planned training length.
   train.n_critic_warmup_itr: can
   train.n_steps:
     value: 1500

@@ -10,6 +10,7 @@ What it adds around the upstream loop, without changing upstream code:
   environment subprocesses fail to start ("spawn"; keep_shared_buffers_alive);
 - a run record (afterslip.runs): manifest.json, console.log, summary.json, with upstream's
   own log folder inside the run folder;
+- a fixed Can schedule offset, a separate preview and per-update learning rates (M2.A)
 - per-iteration timings: wall time, time inside the vectorized environment step, and the
   PPO update (advantage computation plus gradient epochs), plus environment steps;
 - device selection: `device` is resolved first (afterslip.device), so the record names the
@@ -40,6 +41,7 @@ from __future__ import annotations
 import argparse
 import signal
 import time
+from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -207,6 +209,17 @@ def instrument(agent, record: RunRecord, iterations: list[dict]) -> None:
     state = {"start": time.perf_counter(), "steps": 0}
     _wrap(agent.venv, "step", counter, "env_step_s")
     _wrap(agent, "agent_update", counter, "update_s")
+    # By save_model the schedulers have advanced to the next update.
+    timed_update = agent.agent_update
+    rates: dict[str, float | None] = {}
+
+    def update_with_rates(*args, **kwargs):
+        active = agent.itr >= agent.n_critic_warmup_itr
+        rates["actor_lr"] = agent.actor_optimizer.param_groups[0]["lr"] if active else None
+        rates["critic_lr"] = agent.critic_optimizer.param_groups[0]["lr"]
+        return timed_update(*args, **kwargs)
+
+    agent.agent_update = update_with_rates
 
     init_buffer = agent.init_buffer
 
@@ -219,6 +232,7 @@ def instrument(agent, record: RunRecord, iterations: list[dict]) -> None:
 
     def prepare_run_then_start():
         prepare_run()  # zeroes the counters, or restores them when resuming (install_resume)
+        write_schedule_outputs(agent)
         state["start"] = time.perf_counter()  # the loop starts here
         state["steps"] = int(agent.cnt_train_step)
 
@@ -232,6 +246,7 @@ def instrument(agent, record: RunRecord, iterations: list[dict]) -> None:
         steps = int(agent.cnt_train_step) - state["steps"]
         update = counter["advantage_s"] + counter["update_s"]
         entry = {
+            **rates,
             "iteration": int(agent.itr),
             "actor_updated": int(agent.itr) >= int(agent.n_critic_warmup_itr),
             "env_steps": steps,
@@ -310,6 +325,74 @@ def keep_shared_buffers_alive() -> None:
     async_vector_env.create_shared_memory = create_and_keep
 
 
+def preview_rates(agent: Any, first: int, stop: int) -> list[tuple[float | None, float]]:
+    """Return (actor, critic) rates before each update in [first, stop).
+
+    The live schedulers already represent the start of iteration first.
+    During critic-only warmup, use None for the actor rate.
+    """
+    actor = deepcopy(agent.actor_lr_scheduler)
+    critic = deepcopy(agent.critic_lr_scheduler)
+    rows: list[tuple[float | None, float]] = []
+
+    for i in range(first, stop):
+        active = i >= agent.n_critic_warmup_itr
+        actor_lr = actor.optimizer.param_groups[0]["lr"] if active else None
+        critic_lr = critic.optimizer.param_groups[0]["lr"]
+        rows.append((actor_lr, critic_lr))
+
+        critic.step()
+        if active:
+            actor.step()
+
+    return rows
+
+
+def write_schedule_outputs(agent: Any, *, plot: bool = True) -> None:
+    """Record the architecture and optionally plot the remaining schedule.
+
+    The agent is ready for iteration agent.itr, including any restored state.
+    Save test_lr_schedulers.png in agent.logdir when plotting is enabled.
+    """
+    agent.print_architecture()
+    if not plot:
+        return
+
+    import matplotlib.pyplot as plt
+
+    first, stop = agent.itr, agent.n_train_itr
+    rows = preview_rates(agent, first, stop)
+    steps = range(first, stop)
+    fig, axes = plt.subplots(2, 1, sharex=True, figsize=(8, 5))
+    try:
+        for column, name in enumerate(("Actor", "Critic")):
+            rates = [row[column] for row in rows]
+            axes[column].plot(steps, rates, marker=".", markersize=4)
+            axes[column].set_ylabel(f"{name} learning rate")
+        axes[1].set_xlabel("Iteration")
+        fig.tight_layout()
+        fig.savefig(Path(agent.logdir) / "test_lr_schedulers.png")
+    finally:
+        plt.close(fig)
+
+
+def build_agent(agent_class: type, cfg: DictConfig) -> Any:
+    """Construct a Can agent with a budget-independent learning-rate schedule.
+
+    Upstream calls visualize_lr from its constructor. Override that hook locally
+    to set the initial rates. The preview runs separately after prepare_run,
+    when a resume has restored both optimizer and scheduler states.
+    """
+
+    class CanAgent(agent_class):  # type: ignore[valid-type, misc]
+        def visualize_lr(self, cfg: DictConfig) -> None:
+            start = cfg.train.lr_start_step
+            self.actor_lr_scheduler.step(start)
+            self.critic_lr_scheduler.step(start)
+
+    return CanAgent(cfg)
+
+
 def run(
     cfg: DictConfig,
     out_dir: Path,
@@ -377,7 +460,7 @@ def run(
         finished = False
         try:
             keep_shared_buffers_alive()
-            agent = hydra.utils.get_class(cfg._target_)(cfg)
+            agent = build_agent(hydra.utils.get_class(cfg._target_), cfg)
             use_float32_dataset(agent)
             written = install_checkpoints(
                 agent, out_dir / "checkpoints", interval, cfg.device, compatibility

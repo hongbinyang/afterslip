@@ -61,6 +61,7 @@ env:
 
 train:
   n_train_itr: 151
+  lr_start_step: 151  # E1 scheduler offset, independent of the iteration budget
   n_critic_warmup_itr: 2
   n_steps: 1500             # chunks per environment per iteration (x act_steps env steps):
                             # 10 x 1500 = upstream's 50 x 300 (decided 2026-12-15, 1.9)
